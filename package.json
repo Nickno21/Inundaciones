@@ -1,0 +1,11 @@
+{
+  "name": "gimnasio",
+  "version": "1.0.0",
+  "description": "Proyecto de gimanasio ",
+  "main": "index.js",
+  "scripts": {
+    "test": "console.log(\"Esta funcionando\")"
+  },
+  "author": "Dev y Manuel",
+  "license": "MIT"
+}
