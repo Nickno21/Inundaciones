@@ -7,5 +7,11 @@
     "test": "console.log(\"Esta funcionando\")"
   },
   "author": "Dev y Manuel",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.91.1",
+    "express": "^5.2.1",
+    "path": "^0.12.7",
+    "supabase": "^2.72.8"
+  }
 }

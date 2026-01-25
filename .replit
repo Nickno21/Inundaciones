@@ -1,17 +1,17 @@
 entrypoint = "index.js"
 modules = ["nodejs-20", "python-3.10:v18-20230807-322e88b"]
 
-hidden = [".pythonlibs"]
+hidden = [""]
 
 [nix]
 channel = "stable-23_05"
-packages = ["python-launcher"]
+packages = ["node-launcher"]
 
 [unitTest]
 language = "node.js"
 
 [deployment]
-run = ["node", "index.js"]
+run = ["node index.js"]
 deploymentTarget = "cloudrun"
 
 [agent]
@@ -38,7 +38,7 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "python module.py"
+args = "node index.js"
 
 [workflows.workflow.metadata]
 outputType = "console"
