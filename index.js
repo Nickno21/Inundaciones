@@ -2,7 +2,7 @@
 const express = require("express");
 const app = express();
 const supabaseClient = require("./supabase.js");
-const port = 3000;
+const port = 5000;
 const path = require("path");
 // Ruta principal
 app.get("/", (req, res) => {
@@ -18,5 +18,5 @@ app.get("/api/usuarios", (req, res) => {
 // Escuchador de puerto (es necesario tenerlo) XD
 
 app.listen(port, () => {
-  console.log("Servidor escuchando en el puerto: $port");
+  console.log(`Servidor escuchando en el puerto: ${port}`);
 });
