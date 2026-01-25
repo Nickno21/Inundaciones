@@ -1,17 +1,17 @@
 entrypoint = "index.js"
 modules = ["nodejs-20", "python-3.10:v18-20230807-322e88b"]
 
-hidden = [""]
+hidden = [".pythonlibs"]
 
 [nix]
 channel = "stable-23_05"
-packages = ["node-launcher"]
+packages = ["python-launcher"]
 
 [unitTest]
 language = "node.js"
 
 [deployment]
-run = ["node index.js"]
+run = ["node", "index.js"]
 deploymentTarget = "cloudrun"
 
 [agent]
@@ -30,25 +30,19 @@ outputType = "console"
 
 [[workflows.workflow.tasks]]
 task = "workflow.run"
-args = "Run App"
+args = "Run Module"
 
 [[workflows.workflow]]
-name = "Run App"
+name = "Run Module"
 author = "agent"
-
-[workflows.workflow.metadata]
-outputType = "webview"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "node index.js"
-waitForPort = 5000
-waitForPort = 3000
+args = "python module.py"
+
+[workflows.workflow.metadata]
+outputType = "console"
 
 [[ports]]
 localPort = 3000
-externalPort = 3000
-
-[[ports]]
-localPort = 5000
-externalPort = 5000
+externalPort = 80
