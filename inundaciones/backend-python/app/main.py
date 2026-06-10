@@ -16,11 +16,16 @@ REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
 SERIAL_PORT = os.getenv("SERIAL_PORT", "/dev/ttyACM0")
 BAUD_RATE = 115200
 
-r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
-model = RandomForestRegressor(n_estimators=1000, max_depth=50, n_jobs=-1, random_state=42)
-scaler = StandardScaler()
-is_model_trained = False
-
+try:
+    r = redis.Redis(
+        host=REDIS_HOST,
+        port=REDIS_PORT,
+        db=0,
+        decode_responses=True
+    )
+except Exception as e:
+    print("Redis deshabilitado:", e)
+    r = None
 async def fetch_weather_data():
     async with httpx.AsyncClient() as client:
         try:

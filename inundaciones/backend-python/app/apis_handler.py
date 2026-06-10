@@ -10,7 +10,7 @@ import redis.asyncio as redis
 from scipy.integrate import odeint
 
 DB_PATH = os.getenv("DB_PATH", "data/historico.db")
-REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 WINDY_API_KEY = os.getenv("WINDY_API_KEY", "INSERT_YOUR_WINDY_KEY")
 
 LATITUDE = -34.6037
