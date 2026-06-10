@@ -1,0 +1,85 @@
+version: '3.9'
+
+services:
+  redis_engine:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 4gb --maxmemory-policy allkeys-lru --io-threads 4
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'
+          memory: 8G
+    networks:
+      - omni_net
+
+  python_ai_core:
+    build:
+      context: .
+      dockerfile: Dockerfile.ai
+    environment:
+      - REDIS_URL=redis://redis_engine:6379/0
+      - DB_URL=sqlite+aiosqlite:///./data/core_ia_massive.db
+      - OMP_NUM_THREADS=16
+      - TF_XLA_FLAGS=--tf_xla_auto_jit=2
+      - CUDA_VISIBLE_DEVICES=all
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis_engine
+    volumes:
+      - ./data:/app/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - omni_net
+
+  python_physics_api:
+    build:
+      context: .
+      dockerfile: Dockerfile.physics
+    environment:
+      - REDIS_URL=redis://redis_engine:6379/0
+      - DB_PATH=/app/data/historico.db
+      - WINDY_API_KEY=${WINDY_API_KEY}
+    depends_on:
+      - redis_engine
+    volumes:
+      - ./data:/app/data
+    networks:
+      - omni_net
+
+  node_bridge_frontend:
+    image: node:20-alpine
+    working_dir: /app
+    command: sh -c "npm install express socket.io serialport axios dotenv && node server.js"
+    environment:
+      - PORT=3000
+      - FASTAPI_URL=http://python_ai_core:8000
+      - MICROBIT_PORT=/dev/ttyACM0
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./web-node/src:/app
+    devices:
+      - "/dev/ttyACM0:/dev/ttyACM0"
+    depends_on:
+      - python_ai_core
+    networks:
+      - omni_net
+
+volumes:
+  redis_data:
+
+networks:
+  omni_net:
+    driver: bridge
+    attachable: true

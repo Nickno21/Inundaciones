@@ -1,0 +1,205 @@
+const socket = io();
+const db = new Dexie("FloodDashboardDB");
+db.version(1).stores({ telemetry: '++id, timestamp, risk_score, raw_data' });
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+const workerCode = `
+    self.onmessage = function(e) {
+        let entropy = 0;
+        for(let i = 0; i < 5000000; i++) {
+            entropy += Math.sin(i) * Math.cos(i) * Math.tan(e.data.lluvia_mm || 1);
+        }
+        self.postMessage(entropy);
+    }
+`;
+const blob = new Blob([workerCode], { type: 'application/javascript' });
+const mathWorker = new Worker(URL.createObjectURL(blob));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const geometry = new THREE.TorusKnotGeometry(10, 3, 300, 20);
+const material = new THREE.MeshPhysicalMaterial({
+    color: 0x0044ff,
+    metalness: 0.9,
+    roughness: 0.1,
+    transmission: 0.9,
+    transparent: true
+});
+const fluidMesh = new THREE.Mesh(geometry, material);
+scene.add(fluidMesh);
+
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+scene.add(ambientLight);
+const pointLight = new THREE.PointLight(0xff0000, 2, 100);
+pointLight.position.set(10, 10, 10);
+scene.add(pointLight);
+camera.position.z = 30;
+
+function animate() {
+    requestAnimationFrame(animate);
+    fluidMesh.rotation.x += 0.005;
+    fluidMesh.rotation.y += 0.005;
+    renderer.render(scene, camera);
+}
+animate();
+
+const canvasContainer = document.createElement('div');
+canvasContainer.style.position = 'absolute';
+canvasContainer.style.top = '0';
+canvasContainer.style.left = '0';
+canvasContainer.style.width = '50vw';
+canvasContainer.style.height = '50vh';
+canvasContainer.style.zIndex = '100';
+document.body.appendChild(canvasContainer);
+
+const chartCanvas = document.createElement('canvas');
+canvasContainer.appendChild(chartCanvas);
+const ctx = chartCanvas.getContext('2d');
+const telemetryChart = new Chart(ctx, {
+    type: 'radar',
+    data: {
+        labels: ['Lluvia', 'Humedad 1', 'Humedad 2', 'Nivel Vaso', 'Presión', 'Riesgo IA'],
+        datasets: [{
+            label: 'Métricas Tiempo Real',
+            data: [0, 0, 0, 0, 0, 0],
+            backgroundColor: 'rgba(255, 99, 132, 0.2)',
+            borderColor: 'rgba(255, 99, 132, 1)',
+            borderWidth: 2
+        }]
+    },
+    options: {
+        responsive: true,
+        animation: { duration: 0 },
+        scales: { r: { min: 0, max: 1024 } }
+    }
+});
+
+const svgContainer = d3.select("body").append("svg")
+    .attr("width", window.innerWidth)
+    .attr("height", 200)
+    .style("position", "absolute")
+    .style("bottom", "0")
+    .style("left", "0")
+    .style("z-index", "100");
+
+const d3Circle = svgContainer.append("circle")
+    .attr("cx", window.innerWidth / 2)
+    .attr("cy", 100)
+    .attr("r", 10)
+    .style("fill", "cyan");
+
+async function generateSHA384(data) {
+    const msgUint8 = new TextEncoder().encode(JSON.stringify(data));
+    const hashBuffer = await crypto.subtle.digest('SHA-384', msgUint8);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function triggerAudioSiren() {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const lfo = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+
+    osc.type = 'square';
+    lfo.type = 'sine';
+    lfo.frequency.value = 2;
+
+    lfo.connect(osc.frequency);
+    osc.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+
+    osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+    gainNode.gain.setValueAtTime(0.5, audioCtx.currentTime);
+
+    osc.start();
+    lfo.start();
+    osc.stop(audioCtx.currentTime + 2);
+    lfo.stop(audioCtx.currentTime + 2);
+}
+
+socket.on('telemetria_raw', async (data) => {
+    mathWorker.postMessage(data);
+
+    const secureHash = await generateSHA384(data);
+    sessionStorage.setItem('latest_telemetry', JSON.stringify(data));
+    localStorage.setItem('integrity_hash', secureHash);
+
+    fluidMesh.scale.set(
+        1 + (data.lluvia_mm / 1024),
+        1 + (data.humedad_suelo_1 / 1024),
+        1 + (data.nivel_vaso / 1024)
+    );
+
+    telemetryChart.data.datasets[0].data[0] = data.lluvia_mm;
+    telemetryChart.data.datasets[0].data[1] = data.humedad_suelo_1;
+    telemetryChart.data.datasets[0].data[2] = data.humedad_suelo_2;
+    telemetryChart.data.datasets[0].data[3] = data.nivel_vaso;
+    telemetryChart.data.datasets[0].data[4] = data.presion_atm;
+    telemetryChart.update();
+
+    d3Circle.transition()
+        .duration(100)
+        .attr("r", Math.max(10, data.nivel_vaso / 5))
+        .style("fill", d3.interpolateTurbo(data.humedad_suelo_1 / 1024));
+});
+
+socket.on('ia_prediction', async (prediction) => {
+    telemetryChart.data.datasets[0].data[5] = prediction.risk_score;
+    telemetryChart.update();
+
+    await db.telemetry.add({
+        timestamp: Date.now(),
+        risk_score: prediction.risk_score,
+        raw_data: prediction
+    });
+
+    if (prediction.risk_score > 800) {
+        pointLight.color.setHex(0xff0000);
+        triggerAudioSiren();
+        if (Notification.permission === 'granted') {
+            new Notification('ALERTA DE DESASTRE', {
+                body: `RIESGO INMINENTE: ${prediction.risk_score}`,
+                vibrate: [500, 250, 500, 250, 500]
+            });
+        }
+    } else {
+        pointLight.color.setHex(0x00ff00);
+    }
+});
+
+if ('Notification' in window && Notification.permission !== 'granted') {
+    Notification.requestPermission();
+}
+
+if ('geolocation' in navigator) {
+    navigator.geolocation.watchPosition(
+        (position) => {
+            document.cookie = `geo_lat=${position.coords.latitude};path=/`;
+            document.cookie = `geo_lon=${position.coords.longitude};path=/`;
+        },
+        (error) => console.error(error),
+        { enableHighAccuracy: true, maximumAge: 0 }
+    );
+}
+
+const { fromEvent, throttleTime } = window.rxjs || require('rxjs');
+fromEvent(window, 'resize')
+    .pipe(throttleTime(200))
+    .subscribe(() => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        svgContainer.attr("width", window.innerWidth);
+        d3Circle.attr("cx", window.innerWidth / 2);
+    });
+
+fromEvent(document, 'click').subscribe(() => {
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+});

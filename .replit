@@ -5,7 +5,7 @@ hidden = [".pythonlibs"]
 
 [nix]
 channel = "stable-23_05"
-packages = ["python-launcher"]
+packages = ["python-launcher", "unixtools.ping", "docker-compose_1", "psmisc", "nano"]
 
 [unitTest]
 language = "node.js"
@@ -38,7 +38,7 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "python module.py"
+args = "node index.js"
 
 [workflows.workflow.metadata]
 outputType = "console"
