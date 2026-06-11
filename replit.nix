@@ -1,8 +1,9 @@
 { pkgs }: {
   deps = [
-    pkgs.redis
     pkgs.python310
-    pkgs.gcc
-    pkgs.stdenv.cc.cc.lib
+    pkgs.python310Packages.pip
+    pkgs.stdenv.cc.cc
+    pkgs.zlib
+    pkgs.redis  # <-- Agrega esta línea
   ];
 }

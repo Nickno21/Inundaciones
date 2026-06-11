@@ -1,12 +1,12 @@
 {
-  "name": "gimnasio",
+  "name": "SPATI",
   "version": "1.0.0",
-  "description": "Proyecto de gimanasio ",
+  "description": "SPATI ",
   "main": "index.js",
   "scripts": {
     "test": "console.log(\"Esta funcionando\")"
   },
-  "author": "Dev y Manuel",
+  "author": "Spati by Spati Group",
   "license": "MIT",
   "dependencies": {
     "@supabase/supabase-js": "^2.91.1",

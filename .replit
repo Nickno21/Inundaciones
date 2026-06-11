@@ -1,4 +1,4 @@
-entrypoint = "index.js"
+entrypoint = "server.js"
 modules = ["nodejs-20", "python-3.10:v18-20230807-322e88b"]
 
 hidden = [".pythonlibs"]
