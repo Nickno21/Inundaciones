@@ -12,6 +12,7 @@ import pandas as pd
 import scipy.stats as stats
 import scipy.signal as signal
 from scipy.fft import fft, ifft
+from scipy.integrate import odeint
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -51,6 +52,9 @@ engine = create_async_engine(DB_URL, echo=False)
 SessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 Base = declarative_base()
 
+# ==========================================
+# MODELOS DE BASE DE DATOS ACTUALIZADOS
+# ==========================================
 class FloodTelemetry(Base):
     __tablename__ = "flood_telemetry"
     id = Column(Integer, primary_key=True, index=True)
@@ -65,6 +69,11 @@ class FloodTelemetry(Base):
     viento_dir = Column(Float, nullable=False)
     smap_moisture = Column(Float, nullable=False)
     ndwi_index = Column(Float, nullable=False)
+    # NUEVAS COLUMNAS FÍSICAS
+    runoff_mm = Column(Float, default=0.0)
+    infiltration_mm = Column(Float, default=0.0)
+    saturation_index = Column(Float, default=0.0)
+    hydro_risk = Column(Float, default=0.0)
 
 class PredictionResult(Base):
     __tablename__ = "prediction_results"
@@ -75,6 +84,10 @@ class PredictionResult(Base):
     confidence_interval_lower = Column(Float, nullable=False)
     confidence_interval_upper = Column(Float, nullable=False)
     anomaly_flag = Column(Boolean, default=False)
+    # NUEVAS COLUMNAS ESTOCÁSTICAS Y DE RIESGO
+    hydro_risk_trigger = Column(Boolean, default=False)
+    p90_risk = Column(Float, nullable=True)
+    p99_risk = Column(Float, nullable=True)
 
 class TelemetryInput(BaseModel):
     lluvia_mm: float
@@ -87,7 +100,62 @@ class TelemetryInput(BaseModel):
     viento_dir: float = 0.0
     smap_moisture: float = 0.5
     ndwi_index: float = 0.0
+    runoff_mm: float = 0.0
+    infiltration_mm: float = 0.0
+    saturation_index: float = 0.0
+    hydro_risk: float = 0.0
 
+# ==========================================
+# MOTOR HIDROLÓGICO FÍSICO (NUEVO)
+# ==========================================
+class HydroPhysicsEngine:
+    def __init__(self, saturation_k=0.08, seq=40.0):
+        self.saturation_k = saturation_k
+        self.seq = seq
+
+    def adjust_cn_for_amc(self, cn_ii, moisture_percent):
+        if moisture_percent < 30: # AMC I
+            return cn_ii / (2.281 - 0.01281 * cn_ii)
+        elif moisture_percent > 80: # AMC III
+            return cn_ii / (0.427 + 0.00573 * cn_ii)
+        return cn_ii # AMC II
+
+    def calculate_runoff_and_infiltration(self, rainfall_mm, moisture_percent, base_cn=75):
+        if rainfall_mm <= 0:
+            return 0.0, 0.0, 0.0
+
+        dynamic_cn = self.adjust_cn_for_amc(base_cn, moisture_percent)
+        S = (25400 / max(dynamic_cn, 1)) - 254
+        Ia = 0.2 * S
+
+        if rainfall_mm <= Ia:
+            return 0.0, rainfall_mm, S 
+
+        runoff = ((rainfall_mm - Ia) ** 2) / (rainfall_mm + 0.8 * S)
+        infiltration = rainfall_mm - runoff
+        return runoff, infiltration, S
+
+    def _saturation_ode(self, S, t, rainfall_rate):
+        return -self.saturation_k * (S - self.seq) + rainfall_rate
+
+    def calculate_dynamic_saturation(self, current_saturation, rainfall_forecast_mm_hr, hours=24):
+        t = np.linspace(0, hours, max(2, hours * 2))
+        rainfall_rate = rainfall_forecast_mm_hr / hours 
+        solution = odeint(self._saturation_ode, current_saturation, t, args=(rainfall_rate,))
+        return solution.flatten()
+
+    def evaluate_physical_risk(self, runoff, soil_moisture, rise_rate):
+        alert = 0.0
+        # Reglas conservadoras de umbral físico
+        if soil_moisture > 90.0 and runoff > 15.0:
+            alert = 1.0
+        if rise_rate > 2.5:
+            alert = 1.0
+        return alert
+
+# ==========================================
+# EXTRACCIÓN DE CARACTERÍSTICAS
+# ==========================================
 class ComplexFeatureExtractor:
     def __init__(self, window_sizes=[3, 6, 12, 24, 48, 72, 168]):
         self.window_sizes = window_sizes
@@ -95,6 +163,39 @@ class ComplexFeatureExtractor:
         self.pca = PCA(n_components=0.95)
         self.ica = FastICA(n_components=5, random_state=42)
         self.power_transformer = PowerTransformer(method='yeo-johnson')
+        self.hydro_engine = HydroPhysicsEngine()
+
+    def apply_physics_features(self, df):
+        """Inyecta la capa hidrológica directamente al dataframe."""
+        runoffs, infiltrations, saturations, hydro_risks = [], [], [], []
+
+        nivel_vaso = df['nivel_vaso'].values
+        rise_rates = np.gradient(nivel_vaso)
+        accel_rates = np.gradient(rise_rates)
+
+        for i in range(len(df)):
+            rain = df['lluvia_mm'].iloc[i]
+            # Mapeo de ADC a Porcentaje aproximado si es necesario (asumido 0-1024 o 0-100)
+            moisture = (df['humedad_suelo_1'].iloc[i] / 1024.0) * 100 if df['humedad_suelo_1'].max() > 100 else df['humedad_suelo_1'].iloc[i]
+            rise_rate = rise_rates[i]
+
+            runoff, infiltration, S = self.hydro_engine.calculate_runoff_and_infiltration(rain, moisture)
+            dynamic_sat = self.hydro_engine.calculate_dynamic_saturation(moisture, rain, hours=1)[-1]
+            risk = self.hydro_engine.evaluate_physical_risk(runoff, moisture, rise_rate)
+
+            runoffs.append(runoff)
+            infiltrations.append(infiltration)
+            saturations.append(dynamic_sat)
+            hydro_risks.append(risk)
+
+        df['runoff_mm'] = runoffs
+        df['infiltration_mm'] = infiltrations
+        df['saturation_index'] = saturations
+        df['rise_rate'] = rise_rates
+        df['acceleration_rate'] = accel_rates
+        df['hydro_risk_trigger'] = hydro_risks
+
+        return df
 
     def apply_fourier_transform(self, series):
         fft_vals = fft(series.to_numpy())
@@ -133,21 +234,28 @@ class ComplexFeatureExtractor:
 
     def transform(self, df, target_columns, is_train=False):
         df_proc = df.copy()
+
+        # Inyección Física
+        df_proc = self.apply_physics_features(df_proc)
+
+        # Expandimos targets para incluir física en la ventana temporal
+        extended_targets = list(set(target_columns + ['runoff_mm', 'saturation_index', 'rise_rate']))
+
         if 'timestamp' in df_proc.columns:
             df_proc = self.extract_time_features(df_proc)
             df_proc.drop(columns=['timestamp'], inplace=True)
 
-        df_proc = self.create_rolling_features(df_proc, target_columns)
+        df_proc = self.create_rolling_features(df_proc, extended_targets)
 
-        for col in target_columns:
+        for col in extended_targets:
             df_proc[f'{col}_fft'] = self.apply_fourier_transform(df_proc[col])
             df_proc[f'{col}_wavelet'] = self.calculate_wavelet_energy(df_proc[col])
             df_proc[f'{col}_log'] = np.log1p(np.maximum(df_proc[col], 0))
 
         interaction_cols = []
-        for i in range(len(target_columns)):
-            for j in range(i+1, len(target_columns)):
-                col1, col2 = target_columns[i], target_columns[j]
+        for i in range(len(extended_targets)):
+            for j in range(i+1, len(extended_targets)):
+                col1, col2 = extended_targets[i], extended_targets[j]
                 df_proc[f'{col1}_mul_{col2}'] = df_proc[col1] * df_proc[col2]
                 df_proc[f'{col1}_div_{col2}'] = df_proc[col1] / (df_proc[col2] + 1e-6)
                 interaction_cols.extend([f'{col1}_mul_{col2}', f'{col1}_div_{col2}'])
@@ -172,6 +280,9 @@ class ComplexFeatureExtractor:
         df_proc.fillna(0, inplace=True)
         return df_proc
 
+# ==========================================
+# ARQUITECTURAS NEURALES
+# ==========================================
 class TimeSeriesDataset(Dataset):
     def __init__(self, X, y, seq_length):
         self.X = X
@@ -438,9 +549,24 @@ class DeepLearningEnsemble:
         anomalies = mse > threshold
         return anomalies.reshape(X_test.shape[0], X_test.shape[1]).any(axis=1)
 
+# ==========================================
+# OBJETIVO ASIMÉTRICO (NUEVO)
+# ==========================================
+def asymmetric_xgboost_objective(y_true, y_pred):
+    """Penaliza la subestimación del riesgo exponencialmente en XGBoost."""
+    residual = y_pred - y_true
+    # Penalización severa (x8) si la predicción es menor que la realidad (falso negativo de inundación)
+    grad = np.where(residual < 0, -2.0 * 8.0 * residual, -2.0 * 1.0 * residual)
+    hess = np.where(residual < 0, 2.0 * 8.0, 2.0 * 1.0)
+    return grad, hess
+
 class AdvancedTreeEnsemble:
     def __init__(self):
-        self.xgb_model = xgb.XGBRegressor(n_estimators=2000, learning_rate=0.01, max_depth=10, subsample=0.8, colsample_bytree=0.8, tree_method='hist')
+        # XGBoost modificado con objetivo asimétrico para evitar subestimar riesgo
+        self.xgb_model = xgb.XGBRegressor(
+            n_estimators=2000, learning_rate=0.01, max_depth=10, subsample=0.8, 
+            colsample_bytree=0.8, tree_method='hist', objective=asymmetric_xgboost_objective
+        )
         self.lgb_model = lgb.LGBMRegressor(n_estimators=2000, learning_rate=0.01, max_depth=10, subsample=0.8, colsample_bytree=0.8)
         self.cb_model = cb.CatBoostRegressor(iterations=2000, learning_rate=0.01, depth=10, l2_leaf_reg=3, loss_function='RMSE', verbose=0)
         self.rf_model = RandomForestRegressor(n_estimators=1000, max_depth=20, n_jobs=-1, max_features='sqrt')
@@ -503,26 +629,27 @@ class OmniMasterBrain:
                 'subsample': trial.suggest_float('subsample', 0.5, 1.0),
                 'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 1.0)
             }
-            model = xgb.XGBRegressor(**param, tree_method='hist')
+            model = xgb.XGBRegressor(**param, tree_method='hist', objective=asymmetric_xgboost_objective)
             scores = cross_val_score(model, X, y, cv=3, scoring='neg_mean_squared_error')
             return scores.mean()
 
-        self.optuna_study = optuna.create_study(direction='maximize')
-        self.optuna_study.optimize(objective, n_trials=20)
-        best_params = self.optuna_study.best_params
-        self.tree_ensemble.xgb_model = xgb.XGBRegressor(**best_params, tree_method='hist')
 
     def generate_synthetic_data(self, samples=100000):
         t = np.arange(samples)
         lluvia = np.clip(np.sin(t * 2 * np.pi / 168) * 50 + np.random.normal(0, 20, samples), 0, 300)
-        lluvia[np.random.rand(samples) > 0.9] += np.random.uniform(50, 200, size=np.sum(np.random.rand(samples) > 0.9))
+
+        mascara_tormentas = np.random.rand(samples) > 0.9
+        lluvia[mascara_tormentas] += np.random.uniform(50, 200, size=np.sum(mascara_tormentas))
+
         humedad1 = np.clip(lluvia * 0.4 + np.roll(lluvia, 12) * 0.3 + np.random.normal(0, 10, samples), 0, 1024)
         humedad2 = np.clip(humedad1 * 0.8 + np.roll(lluvia, 24) * 0.2 + np.random.normal(0, 5, samples), 0, 1024)
         humedad3 = np.clip(humedad2 * 0.9 + np.roll(lluvia, 48) * 0.1 + np.random.normal(0, 5, samples), 0, 1024)
+
         vaso = np.zeros(samples)
         for i in range(1, samples):
             vaso[i] = max(0, vaso[i-1] + lluvia[i] * 0.1 - 0.5)
             if vaso[i] > 200: vaso[i] = 0
+
         presion = 1013 + np.sin(t * 2 * np.pi / 720) * 20 + np.random.normal(0, 2, samples)
         viento_v = np.abs(np.random.normal(15, 10, samples))
         viento_d = np.random.uniform(0, 360, samples)
@@ -558,6 +685,22 @@ class OmniMasterBrain:
         self.tree_ensemble.fit(X_scaled[:-self.seq_length], y_seq)
         self.dl_ensemble.fit_all(X_seq, y_seq)
 
+    # ==========================================
+    # MONTE CARLO Y ENSAMBLE HÍBRIDO (NUEVO)
+    # ==========================================
+    def run_monte_carlo(self, X_flat, num_runs=1000, noise_std=0.05):
+        simulations = np.tile(X_flat, (num_runs, 1))
+        noise = np.random.normal(0, noise_std, simulations.shape)
+        simulated_inputs = simulations + noise
+        predictions = self.tree_ensemble.predict(simulated_inputs)
+        descaled = self.scaler_y.inverse_transform(predictions.reshape(-1, 1)).flatten()
+        return {
+            "p50": float(np.percentile(descaled, 50)),
+            "p90": float(np.percentile(descaled, 90)),
+            "p95": float(np.percentile(descaled, 95)),
+            "p99": float(np.percentile(descaled, 99))
+        }
+
     def predict(self, raw_data_df):
         df_feat = self.fe.transform(raw_data_df, raw_data_df.columns.tolist(), is_train=False)
         X_sc = self.scaler_X.transform(df_feat)
@@ -572,8 +715,11 @@ class OmniMasterBrain:
 
         tree_pred = self.tree_ensemble.predict(X_flat)[0]
         dl_preds = self.dl_ensemble.predict_all(X_seq)
-
         anomaly = self.dl_ensemble.detect_anomalies(X_seq)[0]
+
+        mc_results = self.run_monte_carlo(X_flat)
+
+        hydro_trigger = bool(df_feat['hydro_risk_trigger'].iloc[-1])
 
         weights = {'tree': 0.4, 'transformer': 0.2, 'lstm': 0.2, 'tcn': 0.1, 'tf_hybrid': 0.1}
         final_pred_scaled = (tree_pred * weights['tree'] +
@@ -583,6 +729,11 @@ class OmniMasterBrain:
                              dl_preds['tf_hybrid'][0] * weights['tf_hybrid'])
 
         final_pred = self.scaler_y.inverse_transform([[final_pred_scaled]])[0][0]
+
+
+        if hydro_trigger:
+            final_pred = mc_results['p99']
+
         std_dev = np.std([tree_pred, dl_preds['transformer'][0], dl_preds['lstm'][0], dl_preds['tcn'][0], dl_preds['tf_hybrid'][0]])
         std_dev_unscaled = std_dev * (self.scaler_y.data_max_[0] - self.scaler_y.data_min_[0])
 
@@ -591,11 +742,14 @@ class OmniMasterBrain:
             'ci_lower': float(final_pred - 1.96 * std_dev_unscaled),
             'ci_upper': float(final_pred + 1.96 * std_dev_unscaled),
             'anomaly': bool(anomaly),
+            'hydro_risk_trigger': hydro_trigger,
+            'p90_risk': mc_results['p90'],
+            'p99_risk': mc_results['p99'],
             'details': {k: float(v[0]) for k, v in dl_preds.items()}
         }
 
 brain = OmniMasterBrain()
-app = FastAPI(title="Core AI Flood Engine", version="9.9.9")
+app = FastAPI(title="Core AI Flood Engine - Physics Informed", version="10.0.0")
 redis_client = None
 
 @app.on_event("startup")
@@ -606,7 +760,7 @@ async def startup_event():
         await conn.run_sync(Base.metadata.create_all)
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, brain.full_training_pipeline)
-    await redis_client.set("ai_status", "ONLINE_AND_TRAINED")
+    await redis_client.set("ai_status", "ONLINE_AND_TRAINED_WITH_PHYSICS")
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -633,16 +787,19 @@ async def ingest_telemetry(data: TelemetryInput, db: AsyncSession = Depends(get_
 
         pred_record = PredictionResult(
             risk_score=prediction['risk_score'],
-            model_version="OmniBrain-v1",
+            model_version="OmniBrain-v10.0-Physics",
             confidence_interval_lower=prediction['ci_lower'],
             confidence_interval_upper=prediction['ci_upper'],
-            anomaly_flag=prediction['anomaly']
+            anomaly_flag=prediction['anomaly'],
+            hydro_risk_trigger=prediction.get('hydro_risk_trigger', False),
+            p90_risk=prediction.get('p90_risk', 0.0),
+            p99_risk=prediction.get('p99_risk', 0.0)
         )
         db.add(pred_record)
         await db.commit()
 
         await redis_client.set("latest_risk", prediction['risk_score'])
-        if prediction['risk_score'] > 800:
+        if prediction['risk_score'] > 800 or prediction.get('hydro_risk_trigger'):
             await redis_client.set("global_alert_state", "CRITICAL", ex=3600)
 
         return {"status": "success", "prediction": prediction}

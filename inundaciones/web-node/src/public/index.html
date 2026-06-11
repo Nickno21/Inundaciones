@@ -1,205 +1,460 @@
-const socket = io();
-const db = new Dexie("FloodDashboardDB");
-db.version(1).stores({ telemetry: '++id, timestamp, risk_score, raw_data' });
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPATI - Centro de Monitoreo Hidrológico</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<style>
+    body { background-color: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    .glass-panel { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid #334155; }
+    .status-indicator { height: 12px; width: 12px; border-radius: 50%; display: inline-block; }
+    .status-online { background-color: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .status-offline { background-color: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .risk-low { color: #22c55e; }
+    .risk-med { color: #eab308; }
+    .risk-high { color: #f97316; }
+    .risk-crit { color: #ef4444; }
+    #spati-map { height: 400px; border-radius: 0.5rem; z-index: 1; }
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+</style>
+</head>
+<body class="min-h-screen flex flex-col" id="dashboard-body">
 
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-const workerCode = `
-    self.onmessage = function(e) {
-        let entropy = 0;
-        for(let i = 0; i < 5000000; i++) {
-            entropy += Math.sin(i) * Math.cos(i) * Math.tan(e.data.lluvia_mm || 1);
+<nav class="glass-panel sticky top-0 z-50 shadow-lg border-b border-slate-700">
+    <div class="container mx-auto px-6 py-4 flex justify-between items-center">
+        <div class="flex items-center gap-4">
+            <div class="text-3xl font-black tracking-tighter text-blue-400">SPATI</div>
+            <div class="hidden md:block border-l border-slate-600 pl-4">
+                <div class="text-xs font-semibold text-slate-400">Spati - Sistema de Prediccion con Alerta Temprana de Inundaciones</div>
+                <div class="text-[10px] text-slate-500 uppercase tracking-widest">República Argentina</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-6">
+            <div class="flex items-center gap-2 bg-slate-800 px-3 py-1 rounded-full border border-slate-600 cursor-pointer hover:bg-slate-700 transition" id="sim-toggle-btn">
+                <span class="text-xs font-bold uppercase" id="sim-label">MODO REAL</span>
+                <div class="w-8 h-4 bg-slate-600 rounded-full relative">
+                    <div class="w-4 h-4 bg-blue-500 rounded-full absolute left-0 transition-all" id="sim-indicator"></div>
+                </div>
+            </div>
+            <div class="flex flex-col items-end">
+                <div class="flex items-center gap-2 text-sm font-semibold">
+                    <span class="status-indicator status-online" id="global-status-dot"></span>
+                    <span id="global-status-text">SISTEMA EN LÍNEA</span>
+                </div>
+                <div class="text-xs text-slate-400 font-mono" id="current-time"></div>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<main class="container mx-auto px-6 py-6 flex-grow flex flex-col gap-6">
+
+    <div class="flex justify-between items-end mb-2">
+        <h1 class="text-xl font-bold uppercase tracking-wider text-slate-300">Panel de Control General</h1>
+        <div class="flex gap-2">
+            <button onclick="exportData('csv')" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs font-bold transition">CSV</button>
+            <button onclick="exportData('json')" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs font-bold transition">JSON</button>
+            <button onclick="exportData('pdf')" class="px-3 py-1 bg-blue-600 hover:bg-blue-500 rounded text-xs font-bold transition shadow-lg shadow-blue-500/20">PDF</button>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="glass-panel p-5 rounded-xl border-t-4 border-t-blue-500 relative overflow-hidden">
+            <div class="absolute -right-4 -top-4 opacity-5 text-8xl">💧</div>
+            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-1">SPATI NdA</h2>
+            <div class="text-sm font-semibold mb-4 text-blue-300">Nivel de Agua</div>
+            <div class="flex items-baseline gap-2">
+                <span class="text-4xl font-black" id="val-water">0</span>
+                <span class="text-lg text-slate-400">cm</span>
+            </div>
+            <div class="mt-4 w-full bg-slate-700 rounded-full h-1.5">
+                <div class="bg-blue-500 h-1.5 rounded-full" id="bar-water" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <div class="glass-panel p-5 rounded-xl border-t-4 border-t-cyan-500 relative overflow-hidden">
+            <div class="absolute -right-4 -top-4 opacity-5 text-8xl">🌧️</div>
+            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-1">SPATI HdS</h2>
+            <div class="text-sm font-semibold mb-4 text-cyan-300">Humedad de Suelo</div>
+            <div class="flex items-baseline gap-2">
+                <span class="text-4xl font-black" id="val-humidity">0</span>
+                <span class="text-lg text-slate-400">%</span>
+            </div>
+            <div class="mt-4 w-full bg-slate-700 rounded-full h-1.5">
+                <div class="bg-cyan-500 h-1.5 rounded-full" id="bar-humidity" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <div class="glass-panel p-5 rounded-xl border-t-4 border-t-indigo-500 relative overflow-hidden">
+            <div class="absolute -right-4 -top-4 opacity-5 text-8xl">🛰️</div>
+            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-1">SPATI DN/T</h2>
+            <div class="text-sm font-semibold mb-4 text-indigo-300">Densidad Nubosa / Tormenta</div>
+            <div class="flex items-baseline gap-2">
+                <span class="text-4xl font-black" id="val-clouds">0</span>
+                <span class="text-lg text-slate-400">%</span>
+            </div>
+            <div class="mt-4 flex justify-between text-xs text-slate-400 font-mono">
+                <span>GOES-16</span>
+                <span id="val-rain-prob">Prob. Lluvia: 0%</span>
+            </div>
+        </div>
+
+        <div class="glass-panel p-5 rounded-xl border-t-4 border-t-red-500 relative overflow-hidden">
+            <div class="absolute -right-4 -top-4 opacity-5 text-8xl">⚠️</div>
+            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-1">SPATI AI</h2>
+            <div class="text-sm font-semibold mb-4 text-red-400">Riesgo de Inundación</div>
+            <div class="flex items-baseline gap-2">
+                <span class="text-4xl font-black" id="val-risk">BAJO</span>
+            </div>
+            <div class="mt-4 flex justify-between text-xs font-mono">
+                <span class="text-slate-400">T. Estimado Desborde:</span>
+                <span class="text-red-400 font-bold" id="val-flood-time">N/A</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 glass-panel rounded-xl p-4 flex flex-col">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-sm font-bold uppercase tracking-widest text-slate-300">SPATI Map - Centro Geoespacial</h2>
+                <div class="flex gap-3 text-xs font-semibold">
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-green-500"></span> Normal</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-yellow-500"></span> Alerta</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-red-500"></span> Crítico</span>
+                </div>
+            </div>
+            <div id="spati-map" class="w-full flex-grow border border-slate-700"></div>
+        </div>
+
+        <div class="glass-panel rounded-xl p-4 flex flex-col">
+            <h2 class="text-sm font-bold uppercase tracking-widest text-slate-300 mb-4 flex justify-between">
+                SPATI Alert
+                <span class="bg-red-500/20 text-red-400 px-2 py-0.5 rounded text-[10px]" id="alert-count">0 Activas</span>
+            </h2>
+            <div class="flex-grow overflow-y-auto pr-2 space-y-3" id="alert-container"></div>
+        </div>
+    </div>
+
+    <div class="glass-panel rounded-xl p-4">
+        <h2 class="text-sm font-bold uppercase tracking-widest text-slate-300 mb-4">Análisis Multivariable y Tendencias (RF + XGBoost)</h2>
+        <div class="h-64 w-full">
+            <canvas id="spati-chart"></canvas>
+        </div>
+    </div>
+
+</main>
+
+<script>
+    const API_BASE = "http://localhost:8000/api";
+    let isSimulation = false;
+    let map, sensorMarker, riskCircle;
+    let mainChart;
+
+    const LAT = -34.6037;
+    const LNG = -58.3816;
+
+    const dataHistory = {
+        labels: [],
+        water: [],
+        humidity: [],
+        risk: []
+    };
+
+    function updateClock() {
+        const now = new Date();
+        document.getElementById('current-time').textContent = now.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'medium' });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    function initMap() {
+        map = L.map('spati-map').setView([LAT, LNG], 12);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap &copy; CARTO',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        const icon = L.divIcon({
+            className: 'custom-div-icon',
+            html: `<div style="background-color:#3b82f6;width:16px;height:16px;border-radius:50%;border:2px solid white;box-shadow:0 0 10px #3b82f6;"></div>`,
+            iconSize: [16, 16],
+            iconAnchor: [8, 8]
+        });
+
+        sensorMarker = L.marker([LAT, LNG], {icon: icon}).addTo(map)
+            .bindPopup('<div class="text-slate-900 font-bold">Nodo Sensor Principal (Microbit V2)</div>');
+
+        riskCircle = L.circle([LAT, LNG], {
+            color: '#22c55e',
+            fillColor: '#22c55e',
+            fillOpacity: 0.2,
+            radius: 2000
+        }).addTo(map);
+    }
+
+    function initChart() {
+        const ctx = document.getElementById('spati-chart').getContext('2d');
+        mainChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: dataHistory.labels,
+                datasets: [
+                    {
+                        label: 'Nivel Agua (cm)',
+                        data: dataHistory.water,
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Humedad (%)',
+                        data: dataHistory.humidity,
+                        borderColor: '#06b6d4',
+                        borderDash: [5, 5],
+                        borderWidth: 2,
+                        tension: 0.4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Riesgo IA (%)',
+                        data: dataHistory.risk,
+                        borderColor: '#ef4444',
+                        backgroundColor: 'rgba(239, 68, 68, 0.2)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.4,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { labels: { color: '#cbd5e1', font: { family: 'monospace' } } }
+                },
+                scales: {
+                    x: { ticks: { color: '#64748b' }, grid: { color: '#334155' } },
+                    y: { 
+                        type: 'linear', display: true, position: 'left',
+                        ticks: { color: '#3b82f6' }, grid: { color: '#334155' },
+                        suggestedMin: 0, suggestedMax: 100
+                    },
+                    y1: {
+                        type: 'linear', display: true, position: 'right',
+                        ticks: { color: '#ef4444' }, grid: { drawOnChartArea: false },
+                        suggestedMin: 0, suggestedMax: 100
+                    }
+                }
+            }
+        });
+    }
+
+    function updateDashboard(data) {
+        document.getElementById('val-water').textContent = data.sense.water_level.toFixed(1);
+        document.getElementById('bar-water').style.width = `${Math.min(data.sense.water_level, 100)}%`;
+
+        document.getElementById('val-humidity').textContent = data.sense.humidity.toFixed(1);
+        document.getElementById('bar-humidity').style.width = `${data.sense.humidity}%`;
+
+        document.getElementById('val-clouds').textContent = data.vision.storm_density;
+        document.getElementById('val-rain-prob').textContent = `Prob. Lluvia: ${data.vision.rain_probability}%`;
+
+        const riskEl = document.getElementById('val-risk');
+        riskEl.textContent = data.ai.risk;
+        riskEl.className = 'text-4xl font-black ';
+
+        let mapColor = '#22c55e';
+        if(data.ai.risk === 'BAJO') { riskEl.classList.add('risk-low'); mapColor = '#22c55e'; }
+        if(data.ai.risk === 'MEDIO') { riskEl.classList.add('risk-med'); mapColor = '#eab308'; }
+        if(data.ai.risk === 'ALTO') { riskEl.classList.add('risk-high'); mapColor = '#f97316'; }
+        if(data.ai.risk === 'CRITICO') { riskEl.classList.add('risk-crit'); mapColor = '#ef4444'; }
+
+        document.getElementById('val-flood-time').textContent = data.ai.estimated_flood_time;
+
+        riskCircle.setStyle({ color: mapColor, fillColor: mapColor });
+        riskCircle.setRadius(2000 + (data.ai.probability * 20));
+
+        const timeStr = new Date().toLocaleTimeString('es-AR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+        if (dataHistory.labels.length > 20) {
+            dataHistory.labels.shift();
+            dataHistory.water.shift();
+            dataHistory.humidity.shift();
+            dataHistory.risk.shift();
         }
-        self.postMessage(entropy);
+
+        dataHistory.labels.push(timeStr);
+        dataHistory.water.push(data.sense.water_level);
+        dataHistory.humidity.push(data.sense.humidity);
+        dataHistory.risk.push(data.ai.probability);
+
+        mainChart.update('none');
+
+        updateAlerts(data.alerts);
     }
-`;
-const blob = new Blob([workerCode], { type: 'application/javascript' });
-const mathWorker = new Worker(URL.createObjectURL(blob));
 
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-renderer.setSize(window.innerWidth, window.innerHeight);
-document.body.appendChild(renderer.domElement);
+    function updateAlerts(alerts) {
+        const container = document.getElementById('alert-container');
+        document.getElementById('alert-count').textContent = `${alerts.length} Activas`;
+        container.innerHTML = '';
 
-const geometry = new THREE.TorusKnotGeometry(10, 3, 300, 20);
-const material = new THREE.MeshPhysicalMaterial({
-    color: 0x0044ff,
-    metalness: 0.9,
-    roughness: 0.1,
-    transmission: 0.9,
-    transparent: true
-});
-const fluidMesh = new THREE.Mesh(geometry, material);
-scene.add(fluidMesh);
+        if(alerts.length === 0) {
+            container.innerHTML = `<div class="text-sm text-slate-500 text-center py-4 italic">No hay alertas activas en el sistema.</div>`;
+            return;
+        }
 
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
-scene.add(ambientLight);
-const pointLight = new THREE.PointLight(0xff0000, 2, 100);
-pointLight.position.set(10, 10, 10);
-scene.add(pointLight);
-camera.position.z = 30;
+        alerts.forEach(alert => {
+            let bg = 'bg-slate-800';
+            let border = 'border-slate-600';
+            let icon = 'ℹ️';
 
-function animate() {
-    requestAnimationFrame(animate);
-    fluidMesh.rotation.x += 0.005;
-    fluidMesh.rotation.y += 0.005;
-    renderer.render(scene, camera);
-}
-animate();
+            if(alert.level === 'CRITICO') { bg = 'bg-red-900/30'; border = 'border-red-500'; icon = '🚨'; }
+            else if(alert.level === 'ALTO') { bg = 'bg-orange-900/30'; border = 'border-orange-500'; icon = '⚠️'; }
+            else if(alert.level === 'MEDIO') { bg = 'bg-yellow-900/30'; border = 'border-yellow-500'; icon = '⚡'; }
 
-const canvasContainer = document.createElement('div');
-canvasContainer.style.position = 'absolute';
-canvasContainer.style.top = '0';
-canvasContainer.style.left = '0';
-canvasContainer.style.width = '50vw';
-canvasContainer.style.height = '50vh';
-canvasContainer.style.zIndex = '100';
-document.body.appendChild(canvasContainer);
-
-const chartCanvas = document.createElement('canvas');
-canvasContainer.appendChild(chartCanvas);
-const ctx = chartCanvas.getContext('2d');
-const telemetryChart = new Chart(ctx, {
-    type: 'radar',
-    data: {
-        labels: ['Lluvia', 'Humedad 1', 'Humedad 2', 'Nivel Vaso', 'Presión', 'Riesgo IA'],
-        datasets: [{
-            label: 'Métricas Tiempo Real',
-            data: [0, 0, 0, 0, 0, 0],
-            backgroundColor: 'rgba(255, 99, 132, 0.2)',
-            borderColor: 'rgba(255, 99, 132, 1)',
-            borderWidth: 2
-        }]
-    },
-    options: {
-        responsive: true,
-        animation: { duration: 0 },
-        scales: { r: { min: 0, max: 1024 } }
+            const el = document.createElement('div');
+            el.className = `p-3 rounded border-l-4 ${bg} ${border} text-sm shadow`;
+            el.innerHTML = `
+                <div class="flex justify-between items-start mb-1">
+                    <span class="font-bold text-slate-200">${icon} ${alert.title}</span>
+                    <span class="text-[10px] text-slate-400 font-mono">${alert.time}</span>
+                </div>
+                <div class="text-xs text-slate-300 leading-relaxed">${alert.msg}</div>
+            `;
+            container.appendChild(el);
+        });
     }
-});
 
-const svgContainer = d3.select("body").append("svg")
-    .attr("width", window.innerWidth)
-    .attr("height", 200)
-    .style("position", "absolute")
-    .style("bottom", "0")
-    .style("left", "0")
-    .style("z-index", "100");
+    function generateSimulatedData() {
+        const baseWater = isSimulation ? 60 + Math.random() * 30 : 10 + Math.random() * 5;
+        const baseHum = isSimulation ? 85 + Math.random() * 14 : 40 + Math.random() * 10;
+        const baseClouds = isSimulation ? 80 + Math.random() * 20 : 10 + Math.random() * 20;
+        const baseRainProb = isSimulation ? 90 + Math.random() * 10 : 5 + Math.random() * 10;
 
-const d3Circle = svgContainer.append("circle")
-    .attr("cx", window.innerWidth / 2)
-    .attr("cy", 100)
-    .attr("r", 10)
-    .style("fill", "cyan");
+        let riskLvl = 'BAJO';
+        let prob = 10;
+        let fTime = 'N/A';
+        let alerts = [];
 
-async function generateSHA384(data) {
-    const msgUint8 = new TextEncoder().encode(JSON.stringify(data));
-    const hashBuffer = await crypto.subtle.digest('SHA-384', msgUint8);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
+        if (isSimulation) {
+            if (baseWater > 80) {
+                riskLvl = 'CRITICO'; prob = 95; fTime = '15 min';
+                alerts.push({ level: 'CRITICO', title: 'Desborde Inminente', msg: 'Evacuación requerida en zona.', time: new Date().toLocaleTimeString('es-AR')});
+            } else if (baseWater > 70) {
+                riskLvl = 'ALTO'; prob = 75; fTime = '45 min';
+                alerts.push({ level: 'ALTO', title: 'Crecida Rápida', msg: 'Anomalía detectada por IA.', time: new Date().toLocaleTimeString('es-AR')});
+            } else {
+                riskLvl = 'MEDIO'; prob = 45; fTime = '> 2 hs';
+                alerts.push({ level: 'MEDIO', title: 'Saturación de Suelo', msg: 'Alta humedad registrada con probabilidad de lluvia.', time: new Date().toLocaleTimeString('es-AR')});
+            }
+        }
 
-function triggerAudioSiren() {
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const lfo = audioCtx.createOscillator();
-    const gainNode = audioCtx.createGain();
+        return {
+            sense: { water_level: baseWater, humidity: baseHum, rain: isSimulation },
+            vision: { storm_density: Math.floor(baseClouds), rain_probability: Math.floor(baseRainProb) },
+            ai: { risk: riskLvl, probability: prob, estimated_flood_time: fTime },
+            alerts: alerts
+        };
+    }
 
-    osc.type = 'square';
-    lfo.type = 'sine';
-    lfo.frequency.value = 2;
+    async function fetchSystemData() {
+        try {
+            if (isSimulation) {
+                updateDashboard(generateSimulatedData());
+                document.getElementById('global-status-text').textContent = "SIMULADOR ACTIVO";
+                document.getElementById('global-status-dot').className = "status-indicator bg-blue-500 shadow-[0_0_8px_#3b82f6]";
+                return;
+            }
 
-    lfo.connect(osc.frequency);
-    osc.connect(gainNode);
-    gainNode.connect(audioCtx.destination);
+            const response = await fetch(`${API_BASE}/status`);
+            if (response.ok) {
+                const data = await response.json();
+                updateDashboard(data);
+                document.getElementById('global-status-text').textContent = "SISTEMA EN LÍNEA";
+                document.getElementById('global-status-dot').className = "status-indicator status-online";
+            } else {
+                throw new Error("Network response was not ok");
+            }
+        } catch (error) {
+            updateDashboard(generateSimulatedData());
+            document.getElementById('global-status-text').textContent = "MODO OFFLINE (Datos Locales)";
+            document.getElementById('global-status-dot').className = "status-indicator bg-yellow-500 shadow-[0_0_8px_#eab308]";
+        }
+    }
 
-    osc.frequency.setValueAtTime(600, audioCtx.currentTime);
-    gainNode.gain.setValueAtTime(0.5, audioCtx.currentTime);
+    document.getElementById('sim-toggle-btn').addEventListener('click', () => {
+        isSimulation = !isSimulation;
+        const ind = document.getElementById('sim-indicator');
+        const lbl = document.getElementById('sim-label');
 
-    osc.start();
-    lfo.start();
-    osc.stop(audioCtx.currentTime + 2);
-    lfo.stop(audioCtx.currentTime + 2);
-}
-
-socket.on('telemetria_raw', async (data) => {
-    mathWorker.postMessage(data);
-
-    const secureHash = await generateSHA384(data);
-    sessionStorage.setItem('latest_telemetry', JSON.stringify(data));
-    localStorage.setItem('integrity_hash', secureHash);
-
-    fluidMesh.scale.set(
-        1 + (data.lluvia_mm / 1024),
-        1 + (data.humedad_suelo_1 / 1024),
-        1 + (data.nivel_vaso / 1024)
-    );
-
-    telemetryChart.data.datasets[0].data[0] = data.lluvia_mm;
-    telemetryChart.data.datasets[0].data[1] = data.humedad_suelo_1;
-    telemetryChart.data.datasets[0].data[2] = data.humedad_suelo_2;
-    telemetryChart.data.datasets[0].data[3] = data.nivel_vaso;
-    telemetryChart.data.datasets[0].data[4] = data.presion_atm;
-    telemetryChart.update();
-
-    d3Circle.transition()
-        .duration(100)
-        .attr("r", Math.max(10, data.nivel_vaso / 5))
-        .style("fill", d3.interpolateTurbo(data.humedad_suelo_1 / 1024));
-});
-
-socket.on('ia_prediction', async (prediction) => {
-    telemetryChart.data.datasets[0].data[5] = prediction.risk_score;
-    telemetryChart.update();
-
-    await db.telemetry.add({
-        timestamp: Date.now(),
-        risk_score: prediction.risk_score,
-        raw_data: prediction
+        if (isSimulation) {
+            ind.style.left = '16px';
+            ind.className = 'w-4 h-4 bg-purple-500 rounded-full absolute transition-all shadow-[0_0_8px_#a855f7]';
+            lbl.textContent = 'SIMULACIÓN';
+            lbl.className = 'text-xs font-bold uppercase text-purple-400';
+            document.getElementById('sim-toggle-btn').classList.add('border-purple-500');
+        } else {
+            ind.style.left = '0';
+            ind.className = 'w-4 h-4 bg-blue-500 rounded-full absolute transition-all';
+            lbl.textContent = 'MODO REAL';
+            lbl.className = 'text-xs font-bold uppercase';
+            document.getElementById('sim-toggle-btn').classList.remove('border-purple-500');
+        }
+        fetchSystemData();
     });
 
-    if (prediction.risk_score > 800) {
-        pointLight.color.setHex(0xff0000);
-        triggerAudioSiren();
-        if (Notification.permission === 'granted') {
-            new Notification('ALERTA DE DESASTRE', {
-                body: `RIESGO INMINENTE: ${prediction.risk_score}`,
-                vibrate: [500, 250, 500, 250, 500]
-            });
+    function exportData(type) {
+        if (type === 'csv') {
+            let csvContent = "data:text/csv;charset=utf-8,Hora,NivelAgua,Humedad,Riesgo\n";
+            for(let i=0; i<dataHistory.labels.length; i++) {
+                csvContent += `${dataHistory.labels[i]},${dataHistory.water[i].toFixed(2)},${dataHistory.humidity[i].toFixed(2)},${dataHistory.risk[i]}\n`;
+            }
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", `spati_export_${new Date().getTime()}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        } else if (type === 'json') {
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(dataHistory));
+            const link = document.createElement("a");
+            link.setAttribute("href", dataStr);
+            link.setAttribute("download", `spati_export_${new Date().getTime()}.json`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        } else if (type === 'pdf') {
+            const element = document.getElementById('dashboard-body');
+            const opt = {
+                margin: 0.5,
+                filename: `spati_report_${new Date().getTime()}.pdf`,
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2, useCORS: true, logging: false },
+                jsPDF: { unit: 'in', format: 'a3', orientation: 'landscape' }
+            };
+            html2pdf().set(opt).from(element).save();
         }
-    } else {
-        pointLight.color.setHex(0x00ff00);
     }
-});
 
-if ('Notification' in window && Notification.permission !== 'granted') {
-    Notification.requestPermission();
-}
-
-if ('geolocation' in navigator) {
-    navigator.geolocation.watchPosition(
-        (position) => {
-            document.cookie = `geo_lat=${position.coords.latitude};path=/`;
-            document.cookie = `geo_lon=${position.coords.longitude};path=/`;
-        },
-        (error) => console.error(error),
-        { enableHighAccuracy: true, maximumAge: 0 }
-    );
-}
-
-const { fromEvent, throttleTime } = window.rxjs || require('rxjs');
-fromEvent(window, 'resize')
-    .pipe(throttleTime(200))
-    .subscribe(() => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-        svgContainer.attr("width", window.innerWidth);
-        d3Circle.attr("cx", window.innerWidth / 2);
+    window.addEventListener('load', () => {
+        initMap();
+        initChart();
+        fetchSystemData();
+        setInterval(fetchSystemData, 3000);
     });
-
-fromEvent(document, 'click').subscribe(() => {
-    if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
-    }
-});
+</script>
+</body>
+</html>

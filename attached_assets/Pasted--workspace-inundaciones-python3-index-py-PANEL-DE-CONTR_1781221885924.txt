@@ -1,0 +1,44 @@
+~/workspace/inundaciones$ python3 index.py
+
+=== PANEL DE CONTROL - PROYECTO INUNDACIONES ===
+1. Iniciar apis_handler.py (Sincronización NASA/Windy)
+2. Iniciar core_ia.py (Uvicorn FastAPI)
+3. Iniciar servidor Node.js (Dashboard Web)
+4. Iniciar TODO el proyecto completo
+5. Detener todos los procesos
+6. Salir (dejar procesos corriendo)
+Selecciona una opción (1-6): 2
+Ejecutando: uvicorn core_ia:app --host 0.0.0.0 --port 8000 en /home/runner/workspace/inundaciones/backend-python/app
+
+=== PANEL DE CONTROL - PROYECTO INUNDACIONES ===
+1. Iniciar apis_handler.py (Sincronización NASA/Windy)
+2. Iniciar core_ia.py (Uvicorn FastAPI)
+3. Iniciar servidor Node.js (Dashboard Web)
+4. Iniciar TODO el proyecto completo
+5. Detener todos los procesos
+6. Salir (dejar procesos corriendo)
+Selecciona una opción (1-6): WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1781221856.646368     873 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+I0000 00:00:1781221856.712710     873 cpu_feature_guard.cc:227] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX512F AVX512_VNNI AVX512_BF16 AVX512_FP16 AVX_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1781221858.063672     873 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+I0000 00:00:1781221858.064495     873 cudart_stub.cc:31] Could not find cuda drivers on your machine, GPU will not be used.
+INFO:     Started server process [873]
+INFO:     Waiting for application startup.
+ERROR:    Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.10/site-packages/starlette/routing.py", line 638, in lifespan
+    async with self.lifespan_context(app) as maybe_state:
+  File "/home/runner/workspace/.pythonlibs/lib/python3.10/site-packages/fastapi/routing.py", line 241, in __aenter__
+    await self._router._startup()
+  File "/home/runner/workspace/.pythonlibs/lib/python3.10/site-packages/fastapi/routing.py", line 4884, in _startup
+    await handler()
+  File "/home/runner/workspace/inundaciones/backend-python/app/core_ia.py", line 763, in startup_event
+    await loop.run_in_executor(None, brain.full_training_pipeline)
+  File "/nix/store/hjsb7k7is6hncr5xvkanv2wqq07zmq9r-python3-3.10.19/lib/python3.10/concurrent/futures/thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/home/runner/workspace/inundaciones/backend-python/app/core_ia.py", line 675, in full_training_pipeline
+    df, y_raw = self.generate_synthetic_data(10000)
+AttributeError: 'OmniMasterBrain' object has no attribute 'generate_synthetic_data'
+
+ERROR:    Application startup failed. Exiting.
