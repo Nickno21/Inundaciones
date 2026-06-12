@@ -1,0 +1,77 @@
+~/workspace/inundaciones$ python3 index.py 
+
+=== PANEL DE CONTROL - PROYECTO INUNDACIONES ===
+1. Iniciar apis_handler.py (Sincronización NASA/Windy)
+2. Iniciar core_ia.py (Uvicorn FastAPI)
+3. Iniciar servidor Node.js (Dashboard Web)
+4. Iniciar TODO el proyecto completo
+5. Detener todos los procesos
+6. Salir (dejar procesos corriendo)
+Selecciona una opción (1-6): 4
+Ejecutando: python apis_handler.py en /home/runner/workspace/inundaciones/backend-python/app
+Ejecutando: uvicorn core_ia:app --host 0.0.0.0 --port 8000 en /home/runner/workspace/inundaciones/backend-python/app
+Ejecutando: node server.js en /home/runner/workspace/inundaciones/web-node/src
+¡Todos los módulos iniciados!
+
+=== PANEL DE CONTROL - PROYECTO INUNDACIONES ===
+1. Iniciar apis_handler.py (Sincronización NASA/Windy)
+2. Iniciar core_ia.py (Uvicorn FastAPI)
+3. Iniciar servidor Node.js (Dashboard Web)
+4. Iniciar TODO el proyecto completo
+5. Detener todos los procesos
+6. Salir (dejar procesos corriendo)
+Selecciona una opción (1-6): ◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+[Hardware] Intentando conectar a la microbit en COM3...
+=============================================
+ Todos los archivos cargados
+ Dashboard en http://localhost:3000
+ Core Ia: http://localhost:8000
+=============================================
+[Hardware Error]:  Error: No such file or directory, cannot open COM3
+Sincronizando datos de NASA Power y Windy...
+Ciclo completado. Esperando 1 hora para la siguiente actualización...
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1781222401.822616    1595 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+I0000 00:00:1781222406.895691    1595 cpu_feature_guard.cc:227] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX512F AVX512_VNNI AVX512_BF16 AVX512_FP16 AVX_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1781222414.242293    1595 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+I0000 00:00:1781222414.248262    1595 cudart_stub.cc:31] Could not find cuda drivers on your machine, GPU will not be used.
+INFO:     Started server process [1595]
+INFO:     Waiting for application startup.
+ERROR:    Traceback (most recent call last):
+  File "/home/runner/workspace/.pythonlibs/lib/python3.10/site-packages/starlette/routing.py", line 638, in lifespan
+    async with self.lifespan_context(app) as maybe_state:
+  File "/home/runner/workspace/.pythonlibs/lib/python3.10/site-packages/fastapi/routing.py", line 241, in __aenter__
+    await self._router._startup()
+  File "/home/runner/workspace/.pythonlibs/lib/python3.10/site-packages/fastapi/routing.py", line 4884, in _startup
+    await handler()
+  File "/home/runner/workspace/inundaciones/backend-python/app/core_ia.py", line 762, in startup_event
+    await loop.run_in_executor(None, brain.full_training_pipeline)
+  File "/nix/store/hjsb7k7is6hncr5xvkanv2wqq07zmq9r-python3-3.10.19/lib/python3.10/concurrent/futures/thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/home/runner/workspace/inundaciones/backend-python/app/core_ia.py", line 676, in full_training_pipeline
+    df_features = self.fe.transform(df, target_cols, is_train=True)
+  File "/home/runner/workspace/inundaciones/backend-python/app/core_ia.py", line 252, in transform
+    df_proc[f'{col}_wavelet'] = self.calculate_wavelet_energy(df_proc[col])
+  File "/home/runner/workspace/inundaciones/backend-python/app/core_ia.py", line 205, in calculate_wavelet_energy
+    cwtmatr = signal.cwt(series, signal.ricker, widths)
+AttributeError: module 'scipy.signal' has no attribute 'cwt'. Did you mean: 'czt'?
+
+ERROR:    Application startup failed. Exiting.
+^C
+Saliendo...
+Traceback (most recent call last):
+  File "/home/runner/workspace/inundaciones/backend-python/app/apis_handler.py", line 234, in <module>
+    asyncio.run(main())
+  File "/nix/store/lwzzgbnj41d657lpxczk6l5f7d5zcnj1-python3-3.10.11/lib/python3.10/asyncio/runners.py", line 44, in run
+    return loop.run_until_complete(main)
+  File "/nix/store/lwzzgbnj41d657lpxczk6l5f7d5zcnj1-python3-3.10.11/lib/python3.10/asyncio/base_events.py", line 636, in run_until_complete
+    self.run_forever()
+  File "/nix/store/lwzzgbnj41d657lpxczk6l5f7d5zcnj1-python3-3.10.11/lib/python3.10/asyncio/base_events.py", line 603, in run_forever
+    self._run_once()
+  File "/nix/store/lwzzgbnj41d657lpxczk6l5f7d5zcnj1-python3-3.10.11/lib/python3.10/asyncio/base_events.py", line 1871, in _run_once
+    event_list = self._selector.select(timeout)
+  File "/nix/store/lwzzgbnj41d657lpxczk6l5f7d5zcnj1-python3-3.10.11/lib/python3.10/selectors.py", line 469, in select
+    fd_event_list = self._selector.poll(timeout, max_ev)
+KeyboardInterrupt

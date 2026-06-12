@@ -202,8 +202,16 @@ class ComplexFeatureExtractor:
         return np.abs(fft_vals)
 
     def calculate_wavelet_energy(self, series, widths=np.arange(1, 31)):
-        cwtmatr = signal.cwt(series, signal.ricker, widths)
-        return np.sum(np.abs(cwtmatr)**2, axis=0)
+        data = series.to_numpy() if hasattr(series, 'to_numpy') else np.asarray(series)
+        cwtmatr = np.zeros((len(widths), len(data)))
+        for i, width in enumerate(widths):
+            points = min(10 * int(width), len(data))
+            t = np.linspace(-points / 2, points / 2, points)
+            wavelet = (1 - (t / width) ** 2) * np.exp(-0.5 * (t / width) ** 2)
+            norm = np.pi ** 0.25 * np.sqrt(width)
+            wavelet = wavelet / norm if norm != 0 else wavelet
+            cwtmatr[i] = np.convolve(data, wavelet, mode='same')
+        return np.sum(np.abs(cwtmatr) ** 2, axis=0)
 
     def extract_time_features(self, df, time_col='timestamp'):
         df['hour'] = df[time_col].dt.hour
