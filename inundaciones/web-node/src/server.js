@@ -113,6 +113,25 @@ app.get('/api/status', async (req, res) => {
     }
 });
 
+app.get('/api/training-logs', async (req, res) => {
+    try {
+        const since = parseInt(req.query.since) || 0;
+        const r = await axios.get(`${FASTAPI_URL}/training-logs`, { params: { since }, timeout: 5000 });
+        res.json(r.data);
+    } catch (err) {
+        res.status(502).json({ logs: [], total: 0, training_active: false });
+    }
+});
+
+app.get('/api/openmeteo', async (req, res) => {
+    try {
+        const r = await axios.get(`${FASTAPI_URL}/openmeteo-latest`, { timeout: 5000 });
+        res.json(r.data);
+    } catch (err) {
+        res.status(502).json({ available: false, error: err.message });
+    }
+});
+
 app.post('/api/simular', async (req, res) => {
     try {
         const response = await axios.post(`${FASTAPI_URL}/simular`, req.body, { timeout: 30000 });

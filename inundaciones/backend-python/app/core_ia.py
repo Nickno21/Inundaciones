@@ -679,19 +679,38 @@ class OmniMasterBrain:
         return np.array(xs)
 
     def full_training_pipeline(self):
+        log_train("=== INICIO PIPELINE DE ENTRENAMIENTO ===", "INFO")
+        log_train("Generando 10.000 muestras sintéticas de telemetría hidrológica...", "INFO")
         df, y_raw = self.generate_synthetic_data(10000)
-        target_cols = df.columns.tolist()
-        df_features = self.fe.transform(df, target_cols, is_train=True)
+        log_train(f"Datos generados: {len(df)} muestras, {len(df.columns)} variables de entrada", "OK")
 
+        target_cols = df.columns.tolist()
+        log_train(f"Ejecutando Feature Engineering avanzado ({len(target_cols)} columnas)...", "INFO")
+        df_features = self.fe.transform(df, target_cols, is_train=True)
+        log_train(f"Feature Engineering completado: {len(df_features.columns)} features generadas", "OK")
+
+        log_train("Normalizando con RobustScaler y PowerTransformer...", "INFO")
         X_scaled = self.scaler_X.fit_transform(df_features)
         y_scaled = self.scaler_y.fit_transform(y_raw.reshape(-1, 1)).flatten()
+        log_train(f"Normalización completada. Rango X: [{X_scaled.min():.3f}, {X_scaled.max():.3f}]", "OK")
 
+        log_train(f"Creando secuencias temporales (window={self.seq_length})...", "INFO")
         X_seq = self.create_sequences(X_scaled, self.seq_length)
         y_seq = y_scaled[self.seq_length:]
+        log_train(f"Secuencias creadas: X_seq={X_seq.shape}, y_seq={y_seq.shape}", "OK")
 
+        log_train("Optimizando hiperparámetros con Optuna (pruning agresivo)...", "INFO")
         self.optimize_hyperparameters(X_scaled[:-self.seq_length], y_seq)
+        log_train("Hiperparámetros optimizados correctamente", "OK")
+
+        log_train("Entrenando Ensemble de Árboles (RF + XGBoost + LightGBM + CatBoost + SVM)...", "INFO")
         self.tree_ensemble.fit(X_scaled[:-self.seq_length], y_seq)
+        log_train("Ensemble de árboles entrenado", "OK")
+
+        log_train("Entrenando modelos Deep Learning (Transformer + BiLSTM + TCN + TF Hybrid)...", "INFO")
         self.dl_ensemble.fit_all(X_seq, y_seq)
+        log_train("Modelos Deep Learning entrenados", "OK")
+        log_train("=== ENTRENAMIENTO FINALIZADO — MODELO LISTO ===", "SUCCESS")
 
     # ==========================================
     # MONTE CARLO Y ENSAMBLE HÍBRIDO (NUEVO)
@@ -756,6 +775,23 @@ class OmniMasterBrain:
             'details': {k: float(v[0]) for k, v in dl_preds.items()}
         }
 
+# ==========================================
+# SISTEMA DE LOGS DE ENTRENAMIENTO EN TIEMPO REAL
+# ==========================================
+_training_logs: list = []
+_training_active: bool = False
+
+def log_train(msg: str, level: str = "INFO"):
+    entry = {
+        "time": datetime.datetime.now().strftime("%H:%M:%S"),
+        "level": level,
+        "msg": msg
+    }
+    _training_logs.append(entry)
+    if len(_training_logs) > 500:
+        _training_logs.pop(0)
+    print(f"[TrainLog][{level}] {msg}")
+
 brain = OmniMasterBrain()
 app = FastAPI(title="Core AI Flood Engine - Physics Informed", version="10.0.0")
 redis_client = None
@@ -766,9 +802,11 @@ async def startup_event():
     redis_client = redis.from_url(REDIS_URL, decode_responses=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    log_train("Core IA iniciando — preparando entorno de entrenamiento...", "INFO")
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, brain.full_training_pipeline)
     await redis_client.set("ai_status", "ONLINE_AND_TRAINED_WITH_PHYSICS")
+    log_train("Redis actualizado. Core IA listo para predicciones en tiempo real.", "SUCCESS")
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -862,6 +900,25 @@ async def status():
     risk = await redis_client.get("latest_risk")
     alert = await redis_client.get("global_alert_state")
     return {"ai_engine": st, "current_risk_score": risk, "alert_level": alert}
+
+@app.get("/openmeteo-latest")
+async def get_openmeteo_latest():
+    try:
+        data = await redis_client.hgetall("openmeteo_latest")
+        if not data:
+            return {"available": False}
+        return {"available": True, "data": data}
+    except Exception as e:
+        return {"available": False, "error": str(e)}
+
+@app.get("/training-logs")
+async def get_training_logs(since: int = 0):
+    logs_slice = _training_logs[since:]
+    return {
+        "logs": logs_slice,
+        "total": len(_training_logs),
+        "training_active": _training_active
+    }
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000, workers=4, limit_concurrency=1000)
