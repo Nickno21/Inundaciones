@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SPATI - Centro de Monitoreo Hidrológico</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<script src="/socket.io/socket.io.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -146,6 +147,135 @@
         <h2 class="text-sm font-bold uppercase tracking-widest text-slate-300 mb-4">Análisis Multivariable y Tendencias (RF + XGBoost)</h2>
         <div class="h-64 w-full">
             <canvas id="spati-chart"></canvas>
+        </div>
+    </div>
+
+    <!-- DATOS MICROBIT -->
+    <div class="glass-panel rounded-xl p-4">
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-bold uppercase tracking-widest text-slate-300">Datos en Tiempo Real — Microbit</h2>
+            <span class="flex items-center gap-2 text-xs font-mono">
+                <span class="status-indicator" id="microbit-dot" style="background:#ef4444;box-shadow:0 0 8px #ef4444"></span>
+                <span id="microbit-status">Sin señal</span>
+            </span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Lluvia</div>
+                <div class="text-2xl font-black text-blue-400" id="mb-lluvia">—</div>
+                <div class="text-[10px] text-slate-500">mm</div>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Humedad 1</div>
+                <div class="text-2xl font-black text-cyan-400" id="mb-hum1">—</div>
+                <div class="text-[10px] text-slate-500">raw</div>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Humedad 2</div>
+                <div class="text-2xl font-black text-cyan-400" id="mb-hum2">—</div>
+                <div class="text-[10px] text-slate-500">raw</div>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Humedad 3</div>
+                <div class="text-2xl font-black text-cyan-400" id="mb-hum3">—</div>
+                <div class="text-[10px] text-slate-500">raw</div>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Nivel Vaso</div>
+                <div class="text-2xl font-black text-indigo-400" id="mb-vaso">—</div>
+                <div class="text-[10px] text-slate-500">cm</div>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Presión</div>
+                <div class="text-2xl font-black text-slate-300" id="mb-presion">—</div>
+                <div class="text-[10px] text-slate-500">hPa</div>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-3 text-center border border-slate-700">
+                <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Viento</div>
+                <div class="text-2xl font-black text-green-400" id="mb-viento">—</div>
+                <div class="text-[10px] text-slate-500">km/h</div>
+            </div>
+        </div>
+        <div class="mt-3 text-xs text-slate-500 font-mono text-right" id="mb-last-update">Última actualización: —</div>
+    </div>
+
+    <!-- SIMULADOR IA -->
+    <div class="glass-panel rounded-xl p-4 border border-purple-500/30">
+        <div class="flex items-center gap-3 mb-4">
+            <div class="w-2 h-8 bg-purple-500 rounded-full"></div>
+            <div>
+                <h2 class="text-sm font-bold uppercase tracking-widest text-purple-300">Simulador IA — Predicción Manual</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Ingresá valores propios y la IA predice el riesgo como si fuera una lectura real</p>
+            </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 mb-5">
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Lluvia (mm)</label>
+                <input type="number" id="sim-lluvia" value="50" min="0" max="300" step="0.1" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Humedad Suelo 1</label>
+                <input type="number" id="sim-hum1" value="512" min="0" max="1024" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Humedad Suelo 2</label>
+                <input type="number" id="sim-hum2" value="512" min="0" max="1024" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Humedad Suelo 3</label>
+                <input type="number" id="sim-hum3" value="512" min="0" max="1024" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Nivel Vaso (cm)</label>
+                <input type="number" id="sim-vaso" value="30" min="0" max="200" step="0.1" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Presión Atm (hPa)</label>
+                <input type="number" id="sim-presion" value="1013" min="900" max="1100" step="0.1" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Velocidad Viento (km/h)</label>
+                <input type="number" id="sim-viento-v" value="15" min="0" max="200" step="0.1" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">Dirección Viento (°)</label>
+                <input type="number" id="sim-viento-d" value="180" min="0" max="360" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">SMAP Moisture (0-1)</label>
+                <input type="number" id="sim-smap" value="0.5" min="0" max="1" step="0.01" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 uppercase tracking-widest block mb-1">NDWI Index (-1 a 1)</label>
+                <input type="number" id="sim-ndwi" value="0.0" min="-1" max="1" step="0.01" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+            <button onclick="runSimulation()" id="sim-btn" class="px-6 py-2.5 bg-purple-600 hover:bg-purple-500 active:bg-purple-700 rounded-lg text-sm font-bold transition shadow-lg shadow-purple-500/20 flex items-center gap-2">
+                <span id="sim-btn-text">▶ Ejecutar Simulación IA</span>
+            </button>
+            <div id="sim-result" class="hidden flex-1 bg-slate-800 border border-slate-700 rounded-xl p-4 w-full">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+                    <div>
+                        <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Riesgo IA</div>
+                        <div class="text-xl font-black" id="sim-res-risk">—</div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Probabilidad</div>
+                        <div class="text-xl font-black text-white" id="sim-res-prob">—</div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">T. Desborde est.</div>
+                        <div class="text-xl font-black text-orange-400" id="sim-res-time">—</div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] text-slate-400 uppercase tracking-widest mb-1">Confianza</div>
+                        <div class="text-xl font-black text-green-400" id="sim-res-conf">—</div>
+                    </div>
+                </div>
+                <div class="mt-3 text-xs text-slate-400 font-mono" id="sim-res-msg"></div>
+            </div>
+            <div id="sim-error" class="hidden text-xs text-red-400 font-mono bg-red-900/20 border border-red-500/30 rounded-lg px-4 py-2"></div>
         </div>
     </div>
 
@@ -446,6 +576,84 @@
                 jsPDF: { unit: 'in', format: 'a3', orientation: 'landscape' }
             };
             html2pdf().set(opt).from(element).save();
+        }
+    }
+
+    // --- Socket.io: Datos Microbit ---
+    const socket = io();
+
+    socket.on('telemetria_raw', (t) => {
+        document.getElementById('mb-lluvia').textContent  = parseFloat(t.lluvia_mm).toFixed(1);
+        document.getElementById('mb-hum1').textContent    = parseFloat(t.humedad_suelo_1).toFixed(0);
+        document.getElementById('mb-hum2').textContent    = parseFloat(t.humedad_suelo_2).toFixed(0);
+        document.getElementById('mb-hum3').textContent    = parseFloat(t.humedad_suelo_3).toFixed(0);
+        document.getElementById('mb-vaso').textContent    = parseFloat(t.nivel_vaso).toFixed(1);
+        document.getElementById('mb-presion').textContent = parseFloat(t.presion_atm).toFixed(1);
+        document.getElementById('mb-viento').textContent  = parseFloat(t.viento_vel).toFixed(1);
+        document.getElementById('mb-last-update').textContent = 'Última actualización: ' + new Date().toLocaleTimeString('es-AR');
+        document.getElementById('microbit-dot').style.cssText = 'background:#22c55e;box-shadow:0 0 8px #22c55e;height:12px;width:12px;border-radius:50%;display:inline-block;';
+        document.getElementById('microbit-status').textContent = 'Conectada';
+    });
+
+    // --- Simulador IA ---
+    async function runSimulation() {
+        const btn = document.getElementById('sim-btn');
+        const btnText = document.getElementById('sim-btn-text');
+        const resultEl = document.getElementById('sim-result');
+        const errorEl = document.getElementById('sim-error');
+
+        btnText.textContent = '⏳ Procesando...';
+        btn.disabled = true;
+        btn.classList.add('opacity-60');
+        resultEl.classList.add('hidden');
+        errorEl.classList.add('hidden');
+
+        const payload = {
+            lluvia_mm:       parseFloat(document.getElementById('sim-lluvia').value),
+            humedad_suelo_1: parseFloat(document.getElementById('sim-hum1').value),
+            humedad_suelo_2: parseFloat(document.getElementById('sim-hum2').value),
+            humedad_suelo_3: parseFloat(document.getElementById('sim-hum3').value),
+            nivel_vaso:      parseFloat(document.getElementById('sim-vaso').value),
+            presion_atm:     parseFloat(document.getElementById('sim-presion').value),
+            viento_vel:      parseFloat(document.getElementById('sim-viento-v').value),
+            viento_dir:      parseFloat(document.getElementById('sim-viento-d').value),
+            smap_moisture:   parseFloat(document.getElementById('sim-smap').value),
+            ndwi_index:      parseFloat(document.getElementById('sim-ndwi').value),
+        };
+
+        try {
+            const res = await fetch('/api/simular', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+
+            if (!res.ok) throw new Error(data.error || 'Error en el servidor');
+
+            const pred = data.prediction || data;
+            const riskEl = document.getElementById('sim-res-risk');
+            const risk = pred.risk_level || pred.risk || '—';
+            riskEl.textContent = risk;
+            riskEl.className = 'text-xl font-black';
+            if (risk === 'BAJO')   riskEl.classList.add('risk-low');
+            if (risk === 'MEDIO')  riskEl.classList.add('risk-med');
+            if (risk === 'ALTO')   riskEl.classList.add('risk-high');
+            if (risk === 'CRITICO') riskEl.classList.add('risk-crit');
+
+            const prob = pred.probability ?? pred.flood_probability ?? '—';
+            document.getElementById('sim-res-prob').textContent = typeof prob === 'number' ? prob.toFixed(1) + '%' : prob;
+            document.getElementById('sim-res-time').textContent = pred.estimated_flood_time || pred.flood_time || 'N/A';
+            document.getElementById('sim-res-conf').textContent = pred.confidence ? (pred.confidence * 100).toFixed(0) + '%' : '—';
+            document.getElementById('sim-res-msg').textContent  = pred.message || pred.detail || '';
+            resultEl.classList.remove('hidden');
+        } catch (err) {
+            errorEl.textContent = '⚠ ' + err.message;
+            errorEl.classList.remove('hidden');
+        } finally {
+            btnText.textContent = '▶ Ejecutar Simulación IA';
+            btn.disabled = false;
+            btn.classList.remove('opacity-60');
         }
     }
 

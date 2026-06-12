@@ -66,6 +66,15 @@ if (parser) {
     });
 }
 
+app.post('/api/simular', async (req, res) => {
+    try {
+        const response = await axios.post(`${FASTAPI_URL}/ingest`, req.body);
+        res.json(response.data);
+    } catch (err) {
+        res.status(502).json({ error: 'No se pudo conectar con el Core IA', detail: err.message });
+    }
+});
+
 setInterval(async () => {
     try {
         const statusRes = await axios.get(`${FASTAPI_URL}/status`);
