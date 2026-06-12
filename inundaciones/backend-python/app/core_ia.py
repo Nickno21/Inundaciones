@@ -46,7 +46,7 @@ warnings.filterwarnings('ignore')
 tf.get_logger().setLevel('ERROR')
 
 DB_URL = os.getenv("DB_URL", "sqlite+aiosqlite:///./data/core_ia_massive.db")
-REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 engine = create_async_engine(DB_URL, echo=False)
 SessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

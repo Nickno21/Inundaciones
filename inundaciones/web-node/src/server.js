@@ -66,6 +66,53 @@ if (parser) {
     });
 }
 
+app.get('/api/status', async (req, res) => {
+    try {
+        const r = await axios.get(`${FASTAPI_URL}/status`, { timeout: 5000 });
+        const raw = r.data;
+        const riskScore = parseFloat(raw.current_risk_score) || 0;
+        const MAX_SCORE = 250.0;
+        const prob = Math.min(100, Math.max(0, (riskScore / MAX_SCORE) * 100));
+
+        let riskLevel = 'BAJO';
+        let floodTime = 'N/A';
+        if (prob >= 75)      { riskLevel = 'CRITICO'; floodTime = '15 min'; }
+        else if (prob >= 50) { riskLevel = 'ALTO';    floodTime = '45 min'; }
+        else if (prob >= 25) { riskLevel = 'MEDIO';   floodTime = '> 2 hs'; }
+
+        const alerts = [];
+        if (raw.alert_level === 'CRITICAL') {
+            alerts.push({
+                level: 'CRITICO',
+                title: 'Alerta Crítica IA',
+                msg: 'Riesgo crítico detectado por el Core IA.',
+                time: new Date().toLocaleTimeString('es-AR')
+            });
+        }
+
+        res.json({
+            sense: {
+                water_level: Math.round(riskScore * 10) / 10,
+                humidity: Math.min(100, Math.round(prob * 0.85 + 15)),
+                rain: prob > 40
+            },
+            vision: {
+                storm_density: Math.round(Math.min(100, prob * 0.9)),
+                rain_probability: Math.round(prob)
+            },
+            ai: {
+                risk: riskLevel,
+                probability: Math.round(prob),
+                estimated_flood_time: floodTime
+            },
+            alerts,
+            _raw: raw
+        });
+    } catch (err) {
+        res.status(502).json({ error: 'Core IA no disponible', detail: err.message });
+    }
+});
+
 app.post('/api/simular', async (req, res) => {
     try {
         const response = await axios.post(`${FASTAPI_URL}/simular`, req.body, { timeout: 30000 });
