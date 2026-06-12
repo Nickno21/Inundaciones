@@ -1,0 +1,12 @@
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+[Hardware] Intentando conectar a la microbit en COM3...
+=============================================
+ Todos los archivos cargados
+ Dashboard en http://localhost:3000
+ Core Ia: http://localhost:8000
+=============================================
+[Hardware Error]:  Error: No such file or directory, cannot open COM3
+[Web] user. conectado al Dashboard: uMUfy5AWGXHWBIUiAAAB
+[Web] User. desconectado: uMUfy5AWGXHWBIUiAAAB
+[Web] user. conectado al Dashboard: AthHDqo5rD1o831UAAAD
+[Web] User. desconectado: AthHDqo5rD1o831UAAAD
