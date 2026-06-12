@@ -813,6 +813,49 @@ async def ingest_telemetry(data: TelemetryInput, db: AsyncSession = Depends(get_
         return {"status": "success", "prediction": prediction}
     return {"status": "buffered", "count": len(buffer_data)}
 
+@app.post("/simular")
+async def simular(data: TelemetryInput):
+    try:
+        row = data.dict()
+        df = pd.DataFrame([row] * 25)
+        prediction = brain.predict(df)
+
+        risk_score = float(prediction['risk_score'])
+        max_score = 250.0
+        prob_pct = round(min(100.0, max(0.0, risk_score / max_score * 100)), 2)
+
+        if prob_pct < 25:
+            risk_level = "BAJO"
+            flood_time = "N/A"
+        elif prob_pct < 50:
+            risk_level = "MEDIO"
+            flood_time = "> 2 hs"
+        elif prob_pct < 75:
+            risk_level = "ALTO"
+            flood_time = "45 min"
+        else:
+            risk_level = "CRITICO"
+            flood_time = "15 min"
+
+        ci_range = abs(prediction['ci_upper'] - prediction['ci_lower'])
+        confidence = round(max(0.0, min(1.0, 1.0 - ci_range / (max_score + 1e-5))), 2)
+
+        return {
+            "status": "success",
+            "prediction": {
+                "risk_level": risk_level,
+                "probability": prob_pct,
+                "estimated_flood_time": flood_time,
+                "confidence": confidence,
+                "risk_score": round(risk_score, 2),
+                "anomaly": prediction['anomaly'],
+                "hydro_risk_trigger": prediction['hydro_risk_trigger'],
+                "message": f"Score bruto: {risk_score:.1f} | Anomalía: {'Sí' if prediction['anomaly'] else 'No'} | Trigger hidrológico: {'Sí' if prediction['hydro_risk_trigger'] else 'No'}"
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error en predicción: {str(e)}")
+
 @app.get("/status")
 async def status():
     st = await redis_client.get("ai_status")

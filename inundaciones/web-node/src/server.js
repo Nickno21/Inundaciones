@@ -68,10 +68,12 @@ if (parser) {
 
 app.post('/api/simular', async (req, res) => {
     try {
-        const response = await axios.post(`${FASTAPI_URL}/ingest`, req.body);
+        const response = await axios.post(`${FASTAPI_URL}/simular`, req.body, { timeout: 30000 });
         res.json(response.data);
     } catch (err) {
-        res.status(502).json({ error: 'No se pudo conectar con el Core IA', detail: err.message });
+        const status = err.response?.status || 502;
+        const detail = err.response?.data?.detail || err.message;
+        res.status(status).json({ error: 'No se pudo conectar con el Core IA', detail });
     }
 });
 
