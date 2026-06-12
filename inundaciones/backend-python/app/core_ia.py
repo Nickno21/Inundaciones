@@ -711,6 +711,12 @@ class OmniMasterBrain:
         self.dl_ensemble.fit_all(X_seq, y_seq)
         log_train("Modelos Deep Learning entrenados", "OK")
         log_train("=== ENTRENAMIENTO FINALIZADO — MODELO LISTO ===", "SUCCESS")
+        global _brain_trained
+        _brain_trained = True
+        storage = get_storage_info()
+        log_train(f"Almacenamiento en uso: {storage['used_mb']:.1f} MB / {storage['limit_mb']:.0f} MB ({storage['pct']:.1f}%)", "INFO")
+        if storage["over_limit"]:
+            log_train("ADVERTENCIA: Límite de almacenamiento superado. Considere limpiar datos antiguos.", "WARN")
 
     # ==========================================
     # MONTE CARLO Y ENSAMBLE HÍBRIDO (NUEVO)
@@ -776,16 +782,41 @@ class OmniMasterBrain:
         }
 
 # ==========================================
-# SISTEMA DE LOGS DE ENTRENAMIENTO EN TIEMPO REAL
+# SISTEMA DE LOGS Y ESTADO EN TIEMPO REAL
 # ==========================================
-_training_logs: list = []
+_training_logs: list  = []
 _training_active: bool = False
+_brain_trained: bool   = False
+
+DATA_DIR          = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+MAX_STORAGE_BYTES = int(os.getenv("MAX_STORAGE_GB", "2")) * 1024 ** 3
+
+def get_storage_info() -> dict:
+    total, files = 0, 0
+    if os.path.exists(DATA_DIR):
+        for root, _, fnames in os.walk(DATA_DIR):
+            for f in fnames:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                    files += 1
+                except OSError:
+                    pass
+    limit = MAX_STORAGE_BYTES
+    return {
+        "used_bytes": total,
+        "used_mb":    round(total / (1024 ** 2), 2),
+        "limit_mb":   round(limit / (1024 ** 2), 1),
+        "limit_gb":   round(limit / (1024 ** 3), 1),
+        "pct":        round(total / limit * 100, 1) if limit > 0 else 0,
+        "files":      files,
+        "over_limit": total > limit,
+    }
 
 def log_train(msg: str, level: str = "INFO"):
     entry = {
-        "time": datetime.datetime.now().strftime("%H:%M:%S"),
+        "time":  datetime.datetime.now().strftime("%H:%M:%S"),
         "level": level,
-        "msg": msg
+        "msg":   msg
     }
     _training_logs.append(entry)
     if len(_training_logs) > 500:
@@ -853,53 +884,139 @@ async def ingest_telemetry(data: TelemetryInput, db: AsyncSession = Depends(get_
 
 @app.post("/simular")
 async def simular(data: TelemetryInput):
+    if not _brain_trained:
+        raise HTTPException(
+            status_code=503,
+            detail="El modelo IA aún está entrenando. Por favor espera unos minutos y vuelve a intentarlo."
+        )
     try:
         row = data.dict()
         df = pd.DataFrame([row] * 25)
         prediction = brain.predict(df)
 
         risk_score = float(prediction['risk_score'])
-        max_score = 250.0
-        prob_pct = round(min(100.0, max(0.0, risk_score / max_score * 100)), 2)
+        max_score  = 250.0
+        prob_pct   = round(min(100.0, max(0.0, risk_score / max_score * 100)), 2)
 
-        if prob_pct < 25:
-            risk_level = "BAJO"
-            flood_time = "N/A"
-        elif prob_pct < 50:
-            risk_level = "MEDIO"
-            flood_time = "> 2 hs"
-        elif prob_pct < 75:
-            risk_level = "ALTO"
-            flood_time = "45 min"
-        else:
-            risk_level = "CRITICO"
-            flood_time = "15 min"
+        if prob_pct < 25:   risk_level, flood_time = "BAJO",    "N/A"
+        elif prob_pct < 50: risk_level, flood_time = "MEDIO",   "> 2 hs"
+        elif prob_pct < 75: risk_level, flood_time = "ALTO",    "45 min"
+        else:               risk_level, flood_time = "CRITICO", "15 min"
 
-        ci_range = abs(prediction['ci_upper'] - prediction['ci_lower'])
+        ci_range   = abs(prediction['ci_upper'] - prediction['ci_lower'])
         confidence = round(max(0.0, min(1.0, 1.0 - ci_range / (max_score + 1e-5))), 2)
+
+        # Guardar en Redis para el dashboard
+        await redis_client.set("latest_exact_probability", str(prob_pct))
+        await redis_client.set("latest_risk_level", risk_level)
+        await redis_client.set("latest_risk_score", str(risk_score))
 
         return {
             "status": "success",
             "prediction": {
-                "risk_level": risk_level,
-                "probability": prob_pct,
+                "risk_level":           risk_level,
+                "probability":          prob_pct,
                 "estimated_flood_time": flood_time,
-                "confidence": confidence,
-                "risk_score": round(risk_score, 2),
-                "anomaly": prediction['anomaly'],
-                "hydro_risk_trigger": prediction['hydro_risk_trigger'],
-                "message": f"Score bruto: {risk_score:.1f} | Anomalía: {'Sí' if prediction['anomaly'] else 'No'} | Trigger hidrológico: {'Sí' if prediction['hydro_risk_trigger'] else 'No'}"
+                "confidence":           confidence,
+                "risk_score":           round(risk_score, 2),
+                "anomaly":              prediction['anomaly'],
+                "hydro_risk_trigger":   prediction['hydro_risk_trigger'],
+                "p90_risk":             round(prediction.get('p90_risk', 0), 2),
+                "p99_risk":             round(prediction.get('p99_risk', 0), 2),
+                "ci_lower":             round(prediction['ci_lower'], 2),
+                "ci_upper":             round(prediction['ci_upper'], 2),
+                "message": (
+                    f"Score bruto: {risk_score:.2f} | "
+                    f"Prob. exacta: {prob_pct:.2f}% | "
+                    f"Anomalía: {'Sí' if prediction['anomaly'] else 'No'} | "
+                    f"Trigger hidrológico: {'Sí' if prediction['hydro_risk_trigger'] else 'No'} | "
+                    f"P90: {prediction.get('p90_risk',0):.1f} | P99: {prediction.get('p99_risk',0):.1f}"
+                )
             }
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error en predicción: {str(e)}")
 
 @app.get("/status")
 async def status():
-    st = await redis_client.get("ai_status")
-    risk = await redis_client.get("latest_risk")
-    alert = await redis_client.get("global_alert_state")
-    return {"ai_engine": st, "current_risk_score": risk, "alert_level": alert}
+    st        = await redis_client.get("ai_status")
+    risk      = await redis_client.get("latest_risk")
+    alert     = await redis_client.get("global_alert_state")
+    exact_pct = await redis_client.get("latest_exact_probability")
+    risk_lvl  = await redis_client.get("latest_risk_level")
+    risk_sc   = await redis_client.get("latest_risk_score")
+    return {
+        "ai_engine":              st,
+        "current_risk_score":     risk_sc or risk,
+        "alert_level":            alert,
+        "exact_probability_pct":  exact_pct,
+        "risk_level":             risk_lvl,
+        "brain_trained":          _brain_trained,
+    }
+
+@app.get("/brain-status")
+async def brain_status():
+    return {
+        "trained":    _brain_trained,
+        "log_count":  len(_training_logs),
+        "log_levels": {l: sum(1 for e in _training_logs if e["level"] == l)
+                       for l in ["INFO","OK","SUCCESS","WARN","ERROR"]},
+    }
+
+@app.get("/storage")
+async def storage_info():
+    return get_storage_info()
+
+APIS_DB = os.path.join(DATA_DIR, "historico.db")
+
+@app.get("/datos/openmeteo")
+async def datos_openmeteo(limit: int = 48):
+    try:
+        async with aiosqlite.connect(APIS_DB) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM openmeteo_data ORDER BY timestamp DESC LIMIT ?", (limit,)
+            ) as cur:
+                rows = await cur.fetchall()
+        return {"data": [dict(r) for r in rows], "count": len(rows)}
+    except Exception as e:
+        return {"data": [], "count": 0, "error": str(e)}
+
+@app.get("/datos/nasa")
+async def datos_nasa(limit: int = 48):
+    try:
+        async with aiosqlite.connect(APIS_DB) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM nasa_power_data ORDER BY timestamp DESC LIMIT ?", (limit,)
+            ) as cur:
+                rows = await cur.fetchall()
+        return {"data": [dict(r) for r in rows], "count": len(rows)}
+    except Exception as e:
+        return {"data": [], "count": 0, "error": str(e)}
+
+@app.get("/datos/penetracion")
+async def datos_penetracion(limit: int = 24):
+    try:
+        async with aiosqlite.connect(APIS_DB) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM soil_penetration_metrics ORDER BY timestamp DESC LIMIT ?", (limit,)
+            ) as cur:
+                rows = await cur.fetchall()
+        return {"data": [dict(r) for r in rows], "count": len(rows)}
+    except Exception as e:
+        return {"data": [], "count": 0, "error": str(e)}
+
+@app.get("/datos/elevacion")
+async def datos_elevacion():
+    try:
+        ev = await redis_client.get("terrain_elevation_m")
+        return {"elevation_m": float(ev) if ev else None, "location": {"lat": -34.6037, "lon": -58.3816}}
+    except Exception as e:
+        return {"elevation_m": None, "error": str(e)}
 
 @app.get("/openmeteo-latest")
 async def get_openmeteo_latest():

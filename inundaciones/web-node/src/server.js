@@ -90,20 +90,38 @@ app.get('/api/status', async (req, res) => {
             });
         }
 
+        // Usar probabilidad exacta del Core IA si está disponible
+        const exactPct = raw.exact_probability_pct != null
+            ? parseFloat(raw.exact_probability_pct)
+            : null;
+        const finalProb    = exactPct ?? prob;
+        const finalRiskLvl = raw.risk_level || riskLevel;
+
+        // Recalcular floodTime si tenemos nivel exacto del Core IA
+        let finalFloodTime = floodTime;
+        if (raw.risk_level) {
+            if (raw.risk_level === 'CRITICO') finalFloodTime = '15 min';
+            else if (raw.risk_level === 'ALTO')    finalFloodTime = '45 min';
+            else if (raw.risk_level === 'MEDIO')   finalFloodTime = '> 2 hs';
+            else                                   finalFloodTime = 'N/A';
+        }
+
         res.json({
             sense: {
                 water_level: Math.round(riskScore * 10) / 10,
-                humidity: Math.min(100, Math.round(prob * 0.85 + 15)),
-                rain: prob > 40
+                humidity:    Math.min(100, Math.round(finalProb * 0.85 + 15)),
+                rain:        finalProb > 40
             },
             vision: {
-                storm_density: Math.round(Math.min(100, prob * 0.9)),
-                rain_probability: Math.round(prob)
+                storm_density:    Math.round(Math.min(100, finalProb * 0.9)),
+                rain_probability: Math.round(finalProb)
             },
             ai: {
-                risk: riskLevel,
-                probability: Math.round(prob),
-                estimated_flood_time: floodTime
+                risk:                  finalRiskLvl,
+                probability:           Math.round(finalProb * 100) / 100,
+                exact_probability_pct: exactPct,
+                estimated_flood_time:  finalFloodTime,
+                brain_trained:         raw.brain_trained || false,
             },
             alerts,
             _raw: raw
@@ -111,6 +129,59 @@ app.get('/api/status', async (req, res) => {
     } catch (err) {
         res.status(502).json({ error: 'Core IA no disponible', detail: err.message });
     }
+});
+
+app.get('/datos', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'datos.html'));
+});
+
+app.get('/api/brain-status', async (req, res) => {
+    try {
+        const r = await axios.get(`${FASTAPI_URL}/brain-status`, { timeout: 5000 });
+        res.json(r.data);
+    } catch (err) {
+        res.json({ trained: false, log_count: 0 });
+    }
+});
+
+app.get('/api/storage', async (req, res) => {
+    try {
+        const r = await axios.get(`${FASTAPI_URL}/storage`, { timeout: 5000 });
+        res.json(r.data);
+    } catch (err) {
+        res.status(502).json({ error: err.message });
+    }
+});
+
+app.get('/api/datos/openmeteo', async (req, res) => {
+    try {
+        const limit = req.query.limit || 48;
+        const r = await axios.get(`${FASTAPI_URL}/datos/openmeteo`, { params: { limit }, timeout: 10000 });
+        res.json(r.data);
+    } catch (err) { res.status(502).json({ data: [], count: 0, error: err.message }); }
+});
+
+app.get('/api/datos/nasa', async (req, res) => {
+    try {
+        const limit = req.query.limit || 48;
+        const r = await axios.get(`${FASTAPI_URL}/datos/nasa`, { params: { limit }, timeout: 10000 });
+        res.json(r.data);
+    } catch (err) { res.status(502).json({ data: [], count: 0, error: err.message }); }
+});
+
+app.get('/api/datos/penetracion', async (req, res) => {
+    try {
+        const limit = req.query.limit || 24;
+        const r = await axios.get(`${FASTAPI_URL}/datos/penetracion`, { params: { limit }, timeout: 10000 });
+        res.json(r.data);
+    } catch (err) { res.status(502).json({ data: [], count: 0, error: err.message }); }
+});
+
+app.get('/api/datos/elevacion', async (req, res) => {
+    try {
+        const r = await axios.get(`${FASTAPI_URL}/datos/elevacion`, { timeout: 5000 });
+        res.json(r.data);
+    } catch (err) { res.status(502).json({ elevation_m: null, error: err.message }); }
 });
 
 app.get('/api/training-logs', async (req, res) => {

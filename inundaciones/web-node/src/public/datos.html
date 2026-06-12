@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPATI — Datos y Análisis</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+    body { background: #0a0f1e; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    .glass  { background: rgba(15,23,42,0.85); backdrop-filter: blur(12px); border: 1px solid #1e3a5f; }
+    .card   { background: #0f1e35; border: 1px solid #1e3a5f; border-radius: 12px; padding: 16px; }
+    .badge  { font-size:10px; font-weight:700; letter-spacing:.08em; padding:2px 8px; border-radius:20px; }
+    .badge-green  { background:rgba(34,197,94,.15); color:#22c55e; border:1px solid rgba(34,197,94,.3); }
+    .badge-yellow { background:rgba(234,179,8,.15);  color:#eab308; border:1px solid rgba(234,179,8,.3);  }
+    .badge-red    { background:rgba(239,68,68,.15);  color:#ef4444; border:1px solid rgba(239,68,68,.3);  }
+    .badge-blue   { background:rgba(59,130,246,.15); color:#60a5fa; border:1px solid rgba(59,130,246,.3); }
+    .badge-live   { background:rgba(16,185,129,.15); color:#10b981; border:1px solid rgba(16,185,129,.4); animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{ opacity:1 } 50%{ opacity:.5 } }
+    ::-webkit-scrollbar { width:6px } ::-webkit-scrollbar-track { background:#0a0f1e }
+    ::-webkit-scrollbar-thumb { background:#1e3a5f; border-radius:3px }
+    .soil-layer  { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+    .soil-label  { font-size:11px; color:#64748b; width:130px; flex-shrink:0; }
+    .soil-track  { flex:1; background:#0f172a; height:12px; border-radius:6px; overflow:hidden; }
+    .soil-fill   { height:100%; border-radius:6px; transition:width .8s ease; }
+    .section-title { font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:#94a3b8; margin-bottom:12px; padding-bottom:8px; border-bottom:1px solid #1e3a5f; }
+    .val-big { font-size:28px; font-weight:900; }
+    .val-unit { font-size:13px; color:#64748b; }
+    .stat-row { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid rgba(30,58,95,.5); font-size:12px; }
+    .stat-row:last-child { border-bottom: none; }
+    .stat-key { color: #64748b; }
+    .stat-val { color: #e2e8f0; font-weight: 600; font-family: monospace; }
+    /* Consola IA */
+    #ia-console { background:#020c1a; border:1px solid #1e3a5f; border-radius:8px; height:220px; overflow-y:auto; padding:10px 14px; font-family:monospace; font-size:11px; }
+    .log-INFO    { color:#475569 }
+    .log-OK      { color:#22c55e }
+    .log-SUCCESS { color:#10b981; font-weight:700 }
+    .log-WARN    { color:#eab308 }
+    .log-ERROR   { color:#ef4444 }
+    .log-line    { padding:2px 0; border-bottom:1px solid rgba(255,255,255,.03) }
+    /* Barras de riesgo */
+    .risk-bar { height:8px; border-radius:4px; transition:width .6s ease; }
+</style>
+</head>
+<body>
+
+<!-- NAVBAR -->
+<nav class="glass sticky top-0 z-50 shadow-lg">
+    <div class="max-w-7xl mx-auto px-6 py-3 flex justify-between items-center">
+        <div class="flex items-center gap-4">
+            <a href="/" class="flex items-center gap-2 text-slate-400 hover:text-white transition text-sm font-semibold">
+                ← Volver al Panel
+            </a>
+            <span class="text-slate-700">|</span>
+            <span class="text-lg font-black text-blue-400">SPATI</span>
+            <span class="text-xs text-slate-500">Datos y Análisis Detallado</span>
+        </div>
+        <div class="flex items-center gap-3">
+            <span class="badge badge-live" id="nav-status">● CARGANDO</span>
+            <div class="text-xs text-slate-500 font-mono" id="nav-time"></div>
+        </div>
+    </div>
+</nav>
+
+<main class="max-w-7xl mx-auto px-6 py-6 space-y-6">
+
+<!-- ══ ESTADO GENERAL ══════════════════════════════════════════════════════ -->
+<section>
+    <div class="section-title">Estado del Sistema — Predicción IA en Tiempo Real</div>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+        <div class="card text-center">
+            <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Riesgo Actual</div>
+            <div class="val-big" id="d-risk">—</div>
+            <div class="text-xs text-slate-500 mt-1">Nivel evaluado por IA</div>
+        </div>
+        <div class="card text-center">
+            <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Probabilidad Exacta IA</div>
+            <div class="val-big text-blue-400" id="d-prob">—%</div>
+            <div class="text-xs text-slate-500 mt-1">Calculado por el modelo</div>
+        </div>
+        <div class="card text-center">
+            <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Tiempo Est. Desborde</div>
+            <div class="val-big text-orange-400" id="d-flood">—</div>
+            <div class="text-xs text-slate-500 mt-1">Estimación hidrológica</div>
+        </div>
+        <div class="card text-center">
+            <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Estado Entrenamiento</div>
+            <div class="text-lg font-bold mt-1" id="d-train">—</div>
+            <div class="text-xs text-slate-500 mt-1" id="d-train-sub">Verificando...</div>
+        </div>
+    </div>
+
+    <!-- Barra de probabilidad explicada -->
+    <div class="card">
+        <div class="text-xs text-slate-400 mb-2 font-semibold">¿Qué significa esta probabilidad?</div>
+        <div class="flex gap-2 items-center mb-3">
+            <div class="flex-1 bg-slate-900 rounded-full h-4 overflow-hidden">
+                <div id="main-prob-bar" class="h-4 rounded-full transition-all duration-700 bg-green-500" style="width:0%"></div>
+            </div>
+            <span class="text-sm font-bold text-white w-12 text-right" id="main-prob-val">0%</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 text-center text-[10px]">
+            <div class="p-2 rounded bg-green-900/20 border border-green-500/20 text-green-400">
+                <div class="font-bold">0–25%</div><div>BAJO</div><div class="mt-1 text-slate-500">Sin riesgo inmediato</div>
+            </div>
+            <div class="p-2 rounded bg-yellow-900/20 border border-yellow-500/20 text-yellow-400">
+                <div class="font-bold">25–50%</div><div>MEDIO</div><div class="mt-1 text-slate-500">Monitoreo activo</div>
+            </div>
+            <div class="p-2 rounded bg-orange-900/20 border border-orange-500/20 text-orange-400">
+                <div class="font-bold">50–75%</div><div>ALTO</div><div class="mt-1 text-slate-500">Alerta preventiva</div>
+            </div>
+            <div class="p-2 rounded bg-red-900/20 border border-red-500/20 text-red-400">
+                <div class="font-bold">75–100%</div><div>CRÍTICO</div><div class="mt-1 text-slate-500">Evacuación posible</div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ══ CONSOLA IA ══════════════════════════════════════════════════════════ -->
+<section>
+    <div class="flex items-center justify-between section-title">
+        <span>Consola IA — Análisis en Tiempo Real</span>
+        <span class="badge badge-live" id="console-badge">● ACTIVO</span>
+    </div>
+    <div class="card">
+        <div class="flex justify-between items-center mb-3">
+            <div class="text-xs text-slate-400">El Core IA registra aquí cada paso del entrenamiento y análisis</div>
+            <button onclick="clearConsole()" class="text-xs text-slate-600 hover:text-slate-400 transition">Limpiar</button>
+        </div>
+        <div id="ia-console">
+            <div class="log-line log-INFO">Conectando con Core IA...</div>
+        </div>
+        <div class="flex justify-between mt-2 text-[10px] text-slate-600 font-mono">
+            <span id="console-count">0 entradas</span>
+            <span>Actualización cada 2s</span>
+        </div>
+    </div>
+</section>
+
+<!-- ══ OPENMETEO — DATOS DEL SUELO ════════════════════════════════════════ -->
+<section id="openmeteo-section">
+    <div class="section-title">🌱 OpenMeteo — Humedad del Suelo y Condiciones Climáticas</div>
+    <div class="card mb-4">
+        <div class="text-xs text-slate-400 mb-4 leading-relaxed">
+            <strong class="text-slate-300">¿Qué es esto?</strong> OpenMeteo es una API meteorológica gratuita que obtiene datos de modelos numéricos del tiempo y satélites.
+            La humedad del suelo se mide en <em>m³ de agua por m³ de suelo</em> — valores cercanos a 0 indican suelo seco, valores cercanos a 0.5 indican saturación.
+            Cuanto más saturado el suelo, menor capacidad tiene de absorber lluvia y mayor el riesgo de inundación.
+        </div>
+
+        <!-- Cards climáticas -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-5">
+            <div class="text-center p-3 bg-slate-900 rounded-lg border border-slate-800">
+                <div class="text-[10px] text-slate-500 mb-1">Precipitación ahora</div>
+                <div class="text-2xl font-black text-blue-400" id="om-precip">—</div>
+                <div class="text-[10px] text-slate-600">mm/hora</div>
+                <div class="text-[10px] text-slate-500 mt-1">Lluvia que cae en este momento</div>
+            </div>
+            <div class="text-center p-3 bg-slate-900 rounded-lg border border-slate-800">
+                <div class="text-[10px] text-slate-500 mb-1">Prob. de lluvia</div>
+                <div class="text-2xl font-black text-cyan-400" id="om-rain-prob">—</div>
+                <div class="text-[10px] text-slate-600">%</div>
+                <div class="text-[10px] text-slate-500 mt-1">Chance de precipitación</div>
+            </div>
+            <div class="text-center p-3 bg-slate-900 rounded-lg border border-slate-800">
+                <div class="text-[10px] text-slate-500 mb-1">Temperatura</div>
+                <div class="text-2xl font-black text-orange-400" id="om-temp">—</div>
+                <div class="text-[10px] text-slate-600">°C</div>
+                <div class="text-[10px] text-slate-500 mt-1">A 2 metros del suelo</div>
+            </div>
+            <div class="text-center p-3 bg-slate-900 rounded-lg border border-slate-800">
+                <div class="text-[10px] text-slate-500 mb-1">Velocidad viento</div>
+                <div class="text-2xl font-black text-slate-300" id="om-wind">—</div>
+                <div class="text-[10px] text-slate-600">km/h</div>
+                <div class="text-[10px] text-slate-500 mt-1">A 10 metros de altura</div>
+            </div>
+            <div class="text-center p-3 bg-slate-900 rounded-lg border border-slate-800">
+                <div class="text-[10px] text-slate-500 mb-1">Dirección viento</div>
+                <div class="text-2xl font-black text-slate-300" id="om-wind-dir">—</div>
+                <div class="text-[10px] text-slate-600">°</div>
+                <div class="text-[10px] text-slate-500 mt-1">0°=Norte, 90°=Este</div>
+            </div>
+        </div>
+
+        <!-- Capas de suelo -->
+        <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Humedad por Profundidad del Suelo (Penetración)</div>
+        <div class="bg-slate-900 rounded-xl p-4 border border-slate-800">
+            <div class="soil-layer">
+                <span class="soil-label">🟦 0–1 cm<br><span class="text-[9px] text-slate-600">Capa superficial</span></span>
+                <div class="soil-track"><div class="soil-fill bg-cyan-400" id="soil-bar-0" style="width:0%"></div></div>
+                <div class="w-24 text-right"><span class="text-xs font-mono text-cyan-400" id="soil-val-0">—</span><span class="text-[10px] text-slate-600"> m³/m³</span></div>
+            </div>
+            <div class="soil-layer">
+                <span class="soil-label">🔵 1–3 cm<br><span class="text-[9px] text-slate-600">Subcapa superior</span></span>
+                <div class="soil-track"><div class="soil-fill bg-blue-400" id="soil-bar-1" style="width:0%"></div></div>
+                <div class="w-24 text-right"><span class="text-xs font-mono text-blue-400" id="soil-val-1">—</span><span class="text-[10px] text-slate-600"> m³/m³</span></div>
+            </div>
+            <div class="soil-layer">
+                <span class="soil-label">🟣 3–9 cm<br><span class="text-[9px] text-slate-600">Zona de raíces</span></span>
+                <div class="soil-track"><div class="soil-fill bg-indigo-400" id="soil-bar-2" style="width:0%"></div></div>
+                <div class="w-24 text-right"><span class="text-xs font-mono text-indigo-400" id="soil-val-2">—</span><span class="text-[10px] text-slate-600"> m³/m³</span></div>
+            </div>
+            <div class="soil-layer">
+                <span class="soil-label">🟤 9–27 cm<br><span class="text-[9px] text-slate-600">Subsuelo medio</span></span>
+                <div class="soil-track"><div class="soil-fill bg-purple-400" id="soil-bar-3" style="width:0%"></div></div>
+                <div class="w-24 text-right"><span class="text-xs font-mono text-purple-400" id="soil-val-3">—</span><span class="text-[10px] text-slate-600"> m³/m³</span></div>
+            </div>
+            <div class="soil-layer">
+                <span class="soil-label">⚫ 27–81 cm<br><span class="text-[9px] text-slate-600">Subsuelo profundo</span></span>
+                <div class="soil-track"><div class="soil-fill bg-fuchsia-500" id="soil-bar-4" style="width:0%"></div></div>
+                <div class="w-24 text-right"><span class="text-xs font-mono text-fuchsia-400" id="soil-val-4">—</span><span class="text-[10px] text-slate-600"> m³/m³</span></div>
+            </div>
+            <div class="flex justify-between text-[9px] text-slate-600 mt-3 font-mono">
+                <span>← Seco (0.00)</span>
+                <span id="om-timestamp">—</span>
+                <span>Saturado (0.50) →</span>
+            </div>
+        </div>
+        <div id="om-no-data" class="text-xs text-slate-500 text-center py-3 italic hidden">Sin datos de OpenMeteo aún. El API Handler los descargará en el próximo ciclo (cada 10 min).</div>
+    </div>
+</section>
+
+<!-- ══ NASA POWER ═════════════════════════════════════════════════════════ -->
+<section id="nasa-section">
+    <div class="section-title">🛰️ NASA POWER — Datos Satelitales de Suelo y Clima</div>
+    <div class="card">
+        <div class="text-xs text-slate-400 mb-4 leading-relaxed">
+            <strong class="text-slate-300">¿Qué es NASA POWER?</strong> Es una base de datos satelital de la NASA que provee parámetros meteorológicos
+            y de superficie terrestre para cualquier punto del planeta. GWETPROF = humedad del perfil completo del suelo,
+            GWETROOT = humedad en la zona radicular, GWETTOP = humedad superficial (0–5cm). Valores de 0 (seco) a 1 (completamente saturado).
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" id="nasa-grid">
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">GWETPROF</div>
+                <div class="text-xl font-black text-blue-400" id="nasa-gwetprof">—</div>
+                <div class="text-[10px] text-slate-600">Perfil completo</div>
+                <div class="text-[9px] text-slate-600 mt-1">¿Qué tan húmedo está el suelo en toda su profundidad?</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">GWETROOT</div>
+                <div class="text-xl font-black text-cyan-400" id="nasa-gwetroot">—</div>
+                <div class="text-[10px] text-slate-600">Zona radicular</div>
+                <div class="text-[9px] text-slate-600 mt-1">Humedad donde crecen las raíces de plantas</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">GWETTOP</div>
+                <div class="text-xl font-black text-indigo-400" id="nasa-gwettop">—</div>
+                <div class="text-[10px] text-slate-600">Superficial</div>
+                <div class="text-[9px] text-slate-600 mt-1">Los primeros centímetros del suelo</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">T2M</div>
+                <div class="text-xl font-black text-orange-400" id="nasa-t2m">—</div>
+                <div class="text-[10px] text-slate-600">°C a 2m</div>
+                <div class="text-[9px] text-slate-600 mt-1">Temperatura del aire cerca del suelo</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">PRECTOTCORR</div>
+                <div class="text-xl font-black text-blue-300" id="nasa-prec">—</div>
+                <div class="text-[10px] text-slate-600">mm/hora</div>
+                <div class="text-[9px] text-slate-600 mt-1">Precipitación total corregida</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">RH2M</div>
+                <div class="text-xl font-black text-teal-400" id="nasa-rh2m">—</div>
+                <div class="text-[10px] text-slate-600">% humedad</div>
+                <div class="text-[9px] text-slate-600 mt-1">Humedad relativa del aire a 2m</div>
+            </div>
+        </div>
+        <div class="mt-3 text-[10px] text-slate-500 font-mono text-right" id="nasa-timestamp">Último dato NASA: —</div>
+        <div id="nasa-no-data" class="text-xs text-slate-500 text-center py-3 italic hidden">Sin datos NASA aún. Se descargan una vez por hora vía API Handler.</div>
+    </div>
+</section>
+
+<!-- ══ PENETRACIÓN DE SUELO ═══════════════════════════════════════════════ -->
+<section id="penetracion-section">
+    <div class="section-title">🌊 Modelo de Penetración del Suelo (Green-Ampt)</div>
+    <div class="card">
+        <div class="text-xs text-slate-400 mb-4 leading-relaxed">
+            <strong class="text-slate-300">¿Qué es esto?</strong> SPATI usa el <em>modelo de infiltración Green-Ampt</em> para calcular cuánta lluvia
+            puede absorber el suelo y cuánta genera escorrentía (agua que fluye superficialmente hacia ríos y arroyos).
+            El <strong>índice de saturación</strong> indica qué tan cerca está el suelo de su capacidad máxima de absorción.
+            Cuando llega a 1.0 (100%), toda la lluvia adicional genera escorrentía directa y aumenta el riesgo de inundación.
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Tasa de Infiltración</div>
+                <div class="text-xl font-black text-green-400" id="pen-rate">—</div>
+                <div class="text-[10px] text-slate-600">mm/hora</div>
+                <div class="text-[9px] text-slate-500 mt-1">Agua absorbida por el suelo</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Infiltración Acumulada</div>
+                <div class="text-xl font-black text-blue-400" id="pen-cum">—</div>
+                <div class="text-[10px] text-slate-600">mm total</div>
+                <div class="text-[9px] text-slate-500 mt-1">Agua total absorbida</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Índice de Saturación</div>
+                <div class="text-xl font-black text-orange-400" id="pen-sat">—</div>
+                <div class="text-[10px] text-slate-600">0 = seco, 1 = sat.</div>
+                <div class="text-[9px] text-slate-500 mt-1">Capacidad restante del suelo</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Prob. Escorrentía</div>
+                <div class="text-xl font-black text-red-400" id="pen-runoff">—</div>
+                <div class="text-[10px] text-slate-600">%</div>
+                <div class="text-[9px] text-slate-500 mt-1">Agua que fluye a ríos</div>
+            </div>
+        </div>
+        <div>
+            <div class="text-[10px] text-slate-500 mb-1">Nivel de saturación del suelo</div>
+            <div class="flex gap-2 items-center">
+                <div class="flex-1 bg-slate-900 rounded-full h-3 overflow-hidden">
+                    <div id="pen-sat-bar" class="h-3 rounded-full bg-orange-500 transition-all" style="width:0%"></div>
+                </div>
+                <span class="text-xs font-mono text-orange-400 w-10 text-right" id="pen-sat-pct">0%</span>
+            </div>
+        </div>
+        <div id="pen-no-data" class="text-xs text-slate-500 text-center py-3 italic hidden">Sin datos de penetración aún. Se calculan junto con los datos NASA.</div>
+    </div>
+</section>
+
+<!-- ══ ELEVACIÓN DEL TERRENO ══════════════════════════════════════════════ -->
+<section>
+    <div class="section-title">⛰️ Modelo Digital de Elevación</div>
+    <div class="card">
+        <div class="text-xs text-slate-400 mb-3 leading-relaxed">
+            <strong class="text-slate-300">¿Por qué importa la elevación?</strong> La altura del terreno determina hacia dónde fluye el agua.
+            Zonas bajas acumulan más agua durante lluvias intensas. Este dato proviene de <em>Open-Elevation</em>,
+            un servicio gratuito de modelo digital de elevación basado en datos SRTM de NASA.
+        </div>
+        <div class="flex items-center gap-6">
+            <div class="text-center">
+                <div class="text-4xl font-black text-slate-200" id="elev-val">—</div>
+                <div class="text-xs text-slate-500">metros sobre el nivel del mar</div>
+            </div>
+            <div class="flex-1 text-sm text-slate-400 space-y-1">
+                <div class="stat-row"><span class="stat-key">Latitud</span><span class="stat-val">-34.6037° S</span></div>
+                <div class="stat-row"><span class="stat-key">Longitud</span><span class="stat-val">-58.3816° O</span></div>
+                <div class="stat-row"><span class="stat-key">Zona</span><span class="stat-val">Área Metropolitana de Buenos Aires</span></div>
+                <div class="stat-row"><span class="stat-key">Fuente</span><span class="stat-val">Open-Elevation / SRTM NASA</span></div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ══ MICROBIT ═══════════════════════════════════════════════════════════ -->
+<section id="microbit-section">
+    <div class="section-title">📡 Microbit V2 — Sensores Físicos en Tiempo Real</div>
+    <div class="card">
+        <div class="flex justify-between items-center mb-4">
+            <div class="text-xs text-slate-400">Datos del sensor físico conectado por puerto serial</div>
+            <span class="flex items-center gap-2 text-xs font-mono">
+                <span class="w-2 h-2 rounded-full" id="mb-dot" style="background:#ef4444;box-shadow:0 0 6px #ef4444"></span>
+                <span id="mb-status">Sin señal</span>
+            </span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-3">
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Lluvia detectada</div>
+                <div class="text-xl font-black text-blue-400" id="mb-lluvia">—</div>
+                <div class="text-[10px] text-slate-600">mm</div>
+                <div class="text-[9px] text-slate-500 mt-1">Sensor pluviómetro</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Humedad Suelo 1</div>
+                <div class="text-xl font-black text-cyan-400" id="mb-hum1">—</div>
+                <div class="text-[10px] text-slate-600">raw</div>
+                <div class="text-[9px] text-slate-500 mt-1">Sensor capacitivo #1</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Humedad Suelo 2</div>
+                <div class="text-xl font-black text-cyan-400" id="mb-hum2">—</div>
+                <div class="text-[10px] text-slate-600">raw</div>
+                <div class="text-[9px] text-slate-500 mt-1">Sensor capacitivo #2</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Humedad Suelo 3</div>
+                <div class="text-xl font-black text-cyan-400" id="mb-hum3">—</div>
+                <div class="text-[10px] text-slate-600">raw</div>
+                <div class="text-[9px] text-slate-500 mt-1">Sensor capacitivo #3</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Nivel del Vaso</div>
+                <div class="text-xl font-black text-indigo-400" id="mb-vaso">—</div>
+                <div class="text-[10px] text-slate-600">cm</div>
+                <div class="text-[9px] text-slate-500 mt-1">Sensor ultrasónico</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Presión Atm.</div>
+                <div class="text-xl font-black text-slate-300" id="mb-presion">—</div>
+                <div class="text-[10px] text-slate-600">hPa</div>
+                <div class="text-[9px] text-slate-500 mt-1">BMP280 / BME280</div>
+            </div>
+            <div class="card text-center">
+                <div class="text-[10px] text-slate-500 mb-1">Velocidad Viento</div>
+                <div class="text-xl font-black text-green-400" id="mb-viento">—</div>
+                <div class="text-[10px] text-slate-600">km/h</div>
+                <div class="text-[9px] text-slate-500 mt-1">Anemómetro digital</div>
+            </div>
+        </div>
+        <div class="text-[10px] text-slate-600 font-mono text-right" id="mb-update">Sin actualización aún</div>
+    </div>
+</section>
+
+<!-- ══ SIMULADOR IA ═══════════════════════════════════════════════════════ -->
+<section id="simulador-section">
+    <div class="section-title">🤖 Simulador IA — Ingresá tus propios datos</div>
+    <div class="card border border-purple-900/40">
+        <div class="flex items-center gap-3 mb-4">
+            <div class="w-2 h-8 bg-purple-500 rounded-full"></div>
+            <div class="flex-1">
+                <div class="text-sm font-bold text-purple-300">Predicción Manual con el Modelo Entrenado</div>
+                <div class="text-xs text-slate-400">Ingresá valores de sensores y la IA calcula el riesgo exacto como si fuera una lectura real del campo</div>
+            </div>
+            <span class="badge" id="sim-brain-badge">Verificando IA...</span>
+        </div>
+
+        <!-- Estado de entrenamiento -->
+        <div id="sim-training-msg" class="hidden mb-4 p-3 bg-yellow-900/20 border border-yellow-600/30 rounded-lg text-xs text-yellow-400">
+            ⚙️ La IA aún está entrenando sus modelos. Por favor espera unos minutos. Este mensaje desaparecerá cuando esté lista.
+            <div class="mt-2 text-yellow-600" id="sim-training-progress">Progreso: verificando...</div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4">
+            <div><label class="text-[10px] text-slate-500 block mb-1">Lluvia (mm/h)</label>
+                <input type="number" id="s-lluvia" value="50" min="0" max="300" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Intensidad de lluvia</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Humedad Suelo 1 (raw)</label>
+                <input type="number" id="s-hum1" value="512" min="0" max="1024" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Sensor #1: 0=seco, 1024=mojado</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Humedad Suelo 2 (raw)</label>
+                <input type="number" id="s-hum2" value="512" min="0" max="1024" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Sensor #2</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Humedad Suelo 3 (raw)</label>
+                <input type="number" id="s-hum3" value="512" min="0" max="1024" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Sensor #3</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Nivel del Vaso (cm)</label>
+                <input type="number" id="s-vaso" value="30" min="0" max="200" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Altura del agua en el recipiente</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Presión Atm. (hPa)</label>
+                <input type="number" id="s-presion" value="1013" min="900" max="1100" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Presión baja = tormenta</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Vel. Viento (km/h)</label>
+                <input type="number" id="s-viento-v" value="15" min="0" max="200" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Velocidad del viento</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">Dir. Viento (°)</label>
+                <input type="number" id="s-viento-d" value="180" min="0" max="360" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">0=Norte, 180=Sur</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">SMAP Moisture (0–1)</label>
+                <input type="number" id="s-smap" value="0.5" min="0" max="1" step="0.01" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Humedad suelo satélite</div></div>
+            <div><label class="text-[10px] text-slate-500 block mb-1">NDWI Index (−1 a 1)</label>
+                <input type="number" id="s-ndwi" value="0.0" min="-1" max="1" step="0.01" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white focus:border-purple-500 focus:outline-none">
+                <div class="text-[9px] text-slate-600 mt-1">Índice agua superficial</div></div>
+        </div>
+
+        <div class="flex gap-3 items-center flex-wrap">
+            <button onclick="runSim()" id="sim-btn" class="px-6 py-2.5 bg-purple-700 hover:bg-purple-600 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-sm font-bold transition">
+                <span id="sim-btn-text">▶ Ejecutar Predicción IA</span>
+            </button>
+            <button onclick="loadMicrobitData()" class="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold transition">
+                ⬇ Usar últimos datos Microbit
+            </button>
+        </div>
+
+        <!-- Resultado -->
+        <div id="sim-result" class="hidden mt-5 bg-slate-900 border border-slate-700 rounded-xl p-5">
+            <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4">Resultado de la Predicción IA</div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4 text-center">
+                <div>
+                    <div class="text-[10px] text-slate-500 mb-1">Nivel de riesgo</div>
+                    <div class="text-2xl font-black" id="sr-risk">—</div>
+                    <div class="text-[10px] text-slate-500">Clasificación IA</div>
+                </div>
+                <div>
+                    <div class="text-[10px] text-slate-500 mb-1">Probabilidad EXACTA</div>
+                    <div class="text-2xl font-black text-white" id="sr-prob">—</div>
+                    <div class="text-[10px] text-slate-500">Del modelo entrenado</div>
+                </div>
+                <div>
+                    <div class="text-[10px] text-slate-500 mb-1">Tiempo estimado desborde</div>
+                    <div class="text-2xl font-black text-orange-400" id="sr-time">—</div>
+                    <div class="text-[10px] text-slate-500">Estimación hidrológica</div>
+                </div>
+                <div>
+                    <div class="text-[10px] text-slate-500 mb-1">Confianza del modelo</div>
+                    <div class="text-2xl font-black text-green-400" id="sr-conf">—</div>
+                    <div class="text-[10px] text-slate-500">Basado en IC 95%</div>
+                </div>
+            </div>
+            <!-- Barra de probabilidad -->
+            <div class="mb-3">
+                <div class="flex gap-2 items-center">
+                    <div class="flex-1 bg-slate-800 rounded-full h-3 overflow-hidden">
+                        <div id="sr-bar" class="h-3 rounded-full bg-green-500 transition-all" style="width:0%"></div>
+                    </div>
+                    <span class="text-xs font-mono text-white w-12 text-right" id="sr-bar-val">0%</span>
+                </div>
+            </div>
+            <!-- Detalles técnicos -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
+                <div class="stat-row"><span class="stat-key">Score bruto</span><span class="stat-val" id="sr-score">—</span></div>
+                <div class="stat-row"><span class="stat-key">P90 riesgo</span><span class="stat-val" id="sr-p90">—</span></div>
+                <div class="stat-row"><span class="stat-key">P99 riesgo</span><span class="stat-val" id="sr-p99">—</span></div>
+                <div class="stat-row"><span class="stat-key">Anomalía</span><span class="stat-val" id="sr-anom">—</span></div>
+            </div>
+            <div class="text-xs text-slate-500 font-mono mt-3 leading-relaxed" id="sr-msg"></div>
+        </div>
+        <div id="sim-error" class="hidden mt-3 text-xs text-red-400 font-mono bg-red-900/20 border border-red-500/30 rounded px-3 py-2"></div>
+    </div>
+</section>
+
+</main>
+
+<footer class="max-w-7xl mx-auto px-6 py-4 border-t border-slate-800 mt-4">
+    <div class="flex justify-between text-[10px] text-slate-600 font-mono">
+        <span>SPATI · Sistema de Predicción con Alerta Temprana de Inundaciones · República Argentina</span>
+        <span id="footer-time">—</span>
+    </div>
+</footer>
+
+<script>
+const API = "/api";
+let consoleSince = 0;
+let brainTrained = false;
+let lastMicrobit = null;
+const RISK_COLORS = { BAJO:"text-green-400", MEDIO:"text-yellow-400", ALTO:"text-orange-400", CRITICO:"text-red-400" };
+const BAR_COLORS  = { BAJO:"bg-green-500",   MEDIO:"bg-yellow-500",   ALTO:"bg-orange-500",   CRITICO:"bg-red-500" };
+
+// Clock
+setInterval(() => {
+    const t = new Date().toLocaleString('es-AR', { dateStyle:'short', timeStyle:'medium' });
+    document.getElementById('nav-time').textContent = t;
+    document.getElementById('footer-time').textContent = t;
+}, 1000);
+
+// Brain status
+async function checkBrainStatus() {
+    try {
+        const r = await fetch(`${API}/brain-status`);
+        const d = await r.json();
+        brainTrained = d.trained || false;
+        const badge = document.getElementById('sim-brain-badge');
+        const msg   = document.getElementById('sim-training-msg');
+        const btn   = document.getElementById('sim-btn');
+        const prog  = document.getElementById('sim-training-progress');
+
+        if (brainTrained) {
+            badge.className = 'badge badge-green';
+            badge.textContent = '✓ IA Lista';
+            msg.classList.add('hidden');
+            btn.disabled = false;
+        } else {
+            badge.className = 'badge badge-yellow';
+            badge.textContent = '⚙ IA Entrenando';
+            msg.classList.remove('hidden');
+            btn.disabled = true;
+            if (d.log_count) prog.textContent = `Progreso: ${d.log_count} pasos registrados, completando modelos de deep learning...`;
+        }
+        return brainTrained;
+    } catch(e) {
+        document.getElementById('sim-brain-badge').textContent = '? Sin conexión';
+        return false;
+    }
+}
+
+// IA Status general
+async function fetchStatus() {
+    try {
+        const r = await fetch(`${API}/status`);
+        if (!r.ok) throw new Error();
+        const d = await r.json();
+        const prob  = d.exact_probability_pct != null ? parseFloat(d.exact_probability_pct) : null;
+        const risk  = d.risk_level || '—';
+        const score = parseFloat(d.current_risk_score) || 0;
+        const computedProb = prob ?? Math.min(100, score / 250 * 100);
+
+        const riskEl = document.getElementById('d-risk');
+        riskEl.textContent = risk;
+        riskEl.className = `val-big ${RISK_COLORS[risk] || 'text-slate-300'}`;
+
+        const probDisp = prob !== null ? prob.toFixed(2) + '%' : computedProb.toFixed(1) + '%';
+        document.getElementById('d-prob').textContent = probDisp;
+        document.getElementById('main-prob-bar').style.width = computedProb + '%';
+        document.getElementById('main-prob-bar').className = `h-4 rounded-full transition-all duration-700 ${BAR_COLORS[risk] || 'bg-green-500'}`;
+        document.getElementById('main-prob-val').textContent = computedProb.toFixed(1) + '%';
+        document.getElementById('nav-status').textContent = '● EN LÍNEA';
+        document.getElementById('nav-status').className = 'badge badge-live';
+
+        const trained = d.brain_trained || brainTrained;
+        const trainEl = document.getElementById('d-train');
+        const trainSub = document.getElementById('d-train-sub');
+        trainEl.textContent = trained ? '✓ Entrenado' : '⚙ Entrenando';
+        trainEl.className = trained ? 'text-lg font-bold text-green-400' : 'text-lg font-bold text-yellow-400';
+        trainSub.textContent = trained ? 'Modelo listo para predicciones' : 'Espera completar el entrenamiento';
+
+    } catch(e) {
+        document.getElementById('nav-status').textContent = '○ OFFLINE';
+        document.getElementById('nav-status').className = 'badge badge-yellow';
+    }
+}
+
+// Training logs
+async function pollLogs() {
+    try {
+        const r = await fetch(`${API}/training-logs?since=${consoleSince}`);
+        if (!r.ok) return;
+        const d = await r.json();
+        if (d.logs && d.logs.length > 0) {
+            const con = document.getElementById('ia-console');
+            const atBottom = con.scrollHeight - con.clientHeight <= con.scrollTop + 5;
+            d.logs.forEach(log => {
+                const el = document.createElement('div');
+                el.className = `log-line log-${log.level}`;
+                const badges = { INFO:'·', OK:'✓', SUCCESS:'★', WARN:'!', ERROR:'✗' };
+                el.innerHTML = `<span style="color:#334155">${log.time}</span> <span>${badges[log.level] || '·'}</span> ${log.msg}`;
+                con.appendChild(el);
+            });
+            consoleSince += d.logs.length;
+            document.getElementById('console-count').textContent = `${consoleSince} entradas`;
+            if (atBottom) con.scrollTop = con.scrollHeight;
+        }
+    } catch(e) {}
+}
+
+function clearConsole() {
+    document.getElementById('ia-console').innerHTML = '';
+    consoleSince = 0;
+    document.getElementById('console-count').textContent = '0 entradas';
+}
+
+// OpenMeteo
+async function fetchOpenMeteo() {
+    try {
+        const r = await fetch(`${API}/openmeteo`);
+        const d = await r.json();
+        if (!d.available || !d.data) { document.getElementById('om-no-data').classList.remove('hidden'); return; }
+        document.getElementById('om-no-data').classList.add('hidden');
+        const f = (k) => parseFloat(d.data[k] || 0);
+        document.getElementById('om-precip').textContent = f('precipitation').toFixed(1);
+        document.getElementById('om-rain-prob').textContent = f('precipitation_probability').toFixed(0);
+        document.getElementById('om-temp').textContent = f('temperature_2m').toFixed(1);
+        document.getElementById('om-wind').textContent = f('windspeed_10m').toFixed(1);
+        document.getElementById('om-wind-dir').textContent = f('winddirection_10m').toFixed(0);
+        document.getElementById('om-timestamp').textContent = d.data.timestamp || '—';
+
+        [['soil_moisture_0_1cm','soil-bar-0','soil-val-0'],
+         ['soil_moisture_1_3cm','soil-bar-1','soil-val-1'],
+         ['soil_moisture_3_9cm','soil-bar-2','soil-val-2'],
+         ['soil_moisture_9_27cm','soil-bar-3','soil-val-3'],
+         ['soil_moisture_27_81cm','soil-bar-4','soil-val-4']].forEach(([key, bar, val]) => {
+            const v = f(key);
+            document.getElementById(bar).style.width = Math.min(100, v / 0.5 * 100) + '%';
+            document.getElementById(val).textContent = v.toFixed(3);
+        });
+    } catch(e) {}
+}
+
+// NASA
+async function fetchNASA() {
+    try {
+        const r = await fetch(`${API}/datos/nasa?limit=1`);
+        const d = await r.json();
+        if (!d.data || d.data.length === 0) { document.getElementById('nasa-no-data').classList.remove('hidden'); return; }
+        document.getElementById('nasa-no-data').classList.add('hidden');
+        const row = d.data[0];
+        const fv = (k) => (parseFloat(row[k]) || 0).toFixed(2);
+        document.getElementById('nasa-gwetprof').textContent = fv('GWETPROF');
+        document.getElementById('nasa-gwetroot').textContent = fv('GWETROOT');
+        document.getElementById('nasa-gwettop').textContent = fv('GWETTOP');
+        document.getElementById('nasa-t2m').textContent = fv('T2M');
+        document.getElementById('nasa-prec').textContent = fv('PRECTOTCORR');
+        document.getElementById('nasa-rh2m').textContent = fv('RH2M');
+        document.getElementById('nasa-timestamp').textContent = `Último dato NASA: ${row.timestamp || '—'}`;
+    } catch(e) {}
+}
+
+// Penetración
+async function fetchPenetracion() {
+    try {
+        const r = await fetch(`${API}/datos/penetracion?limit=1`);
+        const d = await r.json();
+        if (!d.data || d.data.length === 0) { document.getElementById('pen-no-data').classList.remove('hidden'); return; }
+        document.getElementById('pen-no-data').classList.add('hidden');
+        const row = d.data[0];
+        const fv = (k) => (parseFloat(row[k]) || 0);
+        document.getElementById('pen-rate').textContent = fv('infiltration_rate').toFixed(2);
+        document.getElementById('pen-cum').textContent = fv('cumulative_infiltration').toFixed(1);
+        const sat = fv('saturation_index');
+        document.getElementById('pen-sat').textContent = sat.toFixed(3);
+        document.getElementById('pen-sat-bar').style.width = Math.min(100, sat * 100) + '%';
+        document.getElementById('pen-sat-pct').textContent = (sat * 100).toFixed(1) + '%';
+        document.getElementById('pen-runoff').textContent = (fv('runoff_probability') * 100).toFixed(1);
+    } catch(e) {}
+}
+
+// Elevación
+async function fetchElevacion() {
+    try {
+        const r = await fetch(`${API}/datos/elevacion`);
+        const d = await r.json();
+        if (d.elevation_m !== null && d.elevation_m !== undefined) {
+            document.getElementById('elev-val').textContent = d.elevation_m.toFixed(1) + 'm';
+        }
+    } catch(e) {}
+}
+
+// Microbit (socket.io)
+const socket = io();
+socket.on('telemetria_raw', (t) => {
+    lastMicrobit = t;
+    document.getElementById('mb-lluvia').textContent  = parseFloat(t.lluvia_mm).toFixed(1);
+    document.getElementById('mb-hum1').textContent    = parseFloat(t.humedad_suelo_1).toFixed(0);
+    document.getElementById('mb-hum2').textContent    = parseFloat(t.humedad_suelo_2).toFixed(0);
+    document.getElementById('mb-hum3').textContent    = parseFloat(t.humedad_suelo_3).toFixed(0);
+    document.getElementById('mb-vaso').textContent    = parseFloat(t.nivel_vaso).toFixed(1);
+    document.getElementById('mb-presion').textContent = parseFloat(t.presion_atm).toFixed(1);
+    document.getElementById('mb-viento').textContent  = parseFloat(t.viento_vel).toFixed(1);
+    document.getElementById('mb-update').textContent  = 'Última actualización: ' + new Date().toLocaleTimeString('es-AR');
+    document.getElementById('mb-dot').style.cssText = 'background:#22c55e;box-shadow:0 0 6px #22c55e;width:8px;height:8px;border-radius:50%';
+    document.getElementById('mb-status').textContent = 'Conectada ●';
+});
+
+function loadMicrobitData() {
+    if (!lastMicrobit) { alert('No hay datos de Microbit disponibles todavía.'); return; }
+    document.getElementById('s-lluvia').value   = lastMicrobit.lluvia_mm;
+    document.getElementById('s-hum1').value     = lastMicrobit.humedad_suelo_1;
+    document.getElementById('s-hum2').value     = lastMicrobit.humedad_suelo_2;
+    document.getElementById('s-hum3').value     = lastMicrobit.humedad_suelo_3;
+    document.getElementById('s-vaso').value     = lastMicrobit.nivel_vaso;
+    document.getElementById('s-presion').value  = lastMicrobit.presion_atm;
+    document.getElementById('s-viento-v').value = lastMicrobit.viento_vel;
+    document.getElementById('s-viento-d').value = lastMicrobit.viento_dir;
+    document.getElementById('s-smap').value     = lastMicrobit.smap_moisture;
+    document.getElementById('s-ndwi').value     = lastMicrobit.ndwi_index;
+}
+
+// Simulación
+async function runSim() {
+    if (!brainTrained) {
+        document.getElementById('sim-error').textContent = '⚙ La IA aún está entrenando. Esperá que aparezca el badge "IA Lista" arriba.';
+        document.getElementById('sim-error').classList.remove('hidden');
+        return;
+    }
+    const btn = document.getElementById('sim-btn');
+    const btnText = document.getElementById('sim-btn-text');
+    const resEl = document.getElementById('sim-result');
+    const errEl = document.getElementById('sim-error');
+    btnText.textContent = '⏳ Analizando...';
+    btn.disabled = true;
+    resEl.classList.add('hidden'); errEl.classList.add('hidden');
+
+    const payload = {
+        lluvia_mm:       parseFloat(document.getElementById('s-lluvia').value),
+        humedad_suelo_1: parseFloat(document.getElementById('s-hum1').value),
+        humedad_suelo_2: parseFloat(document.getElementById('s-hum2').value),
+        humedad_suelo_3: parseFloat(document.getElementById('s-hum3').value),
+        nivel_vaso:      parseFloat(document.getElementById('s-vaso').value),
+        presion_atm:     parseFloat(document.getElementById('s-presion').value),
+        viento_vel:      parseFloat(document.getElementById('s-viento-v').value),
+        viento_dir:      parseFloat(document.getElementById('s-viento-d').value),
+        smap_moisture:   parseFloat(document.getElementById('s-smap').value),
+        ndwi_index:      parseFloat(document.getElementById('s-ndwi').value),
+    };
+
+    try {
+        const r = await fetch('/api/simular', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        const d = await r.json();
+
+        if (!r.ok) throw new Error(d.detail || d.error || 'Error en el servidor');
+
+        const pred = d.prediction || d;
+        const risk = pred.risk_level || '—';
+        const prob = parseFloat(pred.probability) || 0;
+
+        const riskEl = document.getElementById('sr-risk');
+        riskEl.textContent = risk;
+        riskEl.className = `text-2xl font-black ${RISK_COLORS[risk] || 'text-white'}`;
+
+        document.getElementById('sr-prob').textContent    = prob.toFixed(2) + '%';
+        document.getElementById('sr-time').textContent   = pred.estimated_flood_time || 'N/A';
+        document.getElementById('sr-conf').textContent   = pred.confidence !== undefined ? (pred.confidence * 100).toFixed(1) + '%' : '—';
+        document.getElementById('sr-score').textContent  = pred.risk_score?.toFixed(2) || '—';
+        document.getElementById('sr-p90').textContent    = pred.p90_risk?.toFixed(2) || '—';
+        document.getElementById('sr-p99').textContent    = pred.p99_risk?.toFixed(2) || '—';
+        document.getElementById('sr-anom').textContent   = pred.anomaly ? '⚠ Sí' : '✓ No';
+        document.getElementById('sr-msg').textContent    = pred.message || '';
+
+        const bar = document.getElementById('sr-bar');
+        bar.style.width = prob + '%';
+        bar.className = `h-3 rounded-full transition-all ${BAR_COLORS[risk] || 'bg-green-500'}`;
+        document.getElementById('sr-bar-val').textContent = prob.toFixed(2) + '%';
+
+        resEl.classList.remove('hidden');
+
+        // Scroll al resultado
+        resEl.scrollIntoView({ behavior:'smooth', block:'nearest' });
+
+    } catch(err) {
+        errEl.textContent = '⚠ ' + err.message;
+        errEl.classList.remove('hidden');
+    } finally {
+        btnText.textContent = '▶ Ejecutar Predicción IA';
+        btn.disabled = !brainTrained;
+    }
+}
+
+// Init
+window.addEventListener('load', async () => {
+    await checkBrainStatus();
+    await fetchStatus();
+    await fetchOpenMeteo();
+    await fetchNASA();
+    await fetchPenetracion();
+    await fetchElevacion();
+    await pollLogs();
+
+    setInterval(fetchStatus,    5000);
+    setInterval(checkBrainStatus, 10000);
+    setInterval(fetchOpenMeteo, 60000);
+    setInterval(fetchNASA,      120000);
+    setInterval(fetchPenetracion, 120000);
+    setInterval(pollLogs,       2000);
+});
+</script>
+</body>
+</html>

@@ -119,6 +119,10 @@
         <a class="drawer-link" onclick="toggleConsole()">
             <span>⚙️</span> Consola Entrenamiento
         </a>
+        <div class="drawer-section">Páginas</div>
+        <a class="drawer-link" href="/datos" target="_blank">
+            <span>📊</span> Datos y Análisis Detallado
+        </a>
         <div class="drawer-section">Sistema</div>
         <a class="drawer-link" onclick="exportData('csv'); closeDrawer()">
             <span>⬇️</span> Exportar CSV
@@ -500,10 +504,16 @@
     <div id="sec-simulador" class="glass-panel rounded-xl p-4 border border-purple-500/30">
         <div class="flex items-center gap-3 mb-4">
             <div class="w-2 h-8 bg-purple-500 rounded-full"></div>
-            <div>
+            <div class="flex-1">
                 <h2 class="text-sm font-bold uppercase tracking-widest text-purple-300">Simulador IA — Predicción Manual</h2>
                 <p class="text-xs text-slate-400 mt-0.5">Ingresá valores propios y la IA predice el riesgo como si fuera una lectura real</p>
             </div>
+            <span class="text-[10px] font-bold px-2 py-1 rounded-full border" id="sim-brain-badge" style="background:rgba(234,179,8,.1);color:#eab308;border-color:rgba(234,179,8,.3)">⚙ IA entrenando...</span>
+        </div>
+        <div id="sim-training-notice" class="hidden mb-4 p-3 rounded-lg border border-yellow-600/30 bg-yellow-900/15 text-xs text-yellow-400">
+            ⚙️ La IA aún está entrenando sus modelos de Deep Learning, XGBoost, CatBoost y Red Neuronal Física.
+            Este proceso puede tomar entre 2 y 10 minutos. El simulador se habilitará automáticamente al terminar.
+            <div class="mt-1 text-yellow-600" id="sim-training-detail"></div>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 mb-5">
             <div>
@@ -917,12 +927,44 @@
     });
 
     // ==================== SIMULADOR IA ====================
+    let _brainTrained = false;
+
+    async function checkBrainStatus() {
+        try {
+            const r = await fetch('/api/brain-status');
+            const d = await r.json();
+            _brainTrained = d.trained || false;
+            const badge  = document.getElementById('sim-brain-badge');
+            const notice = document.getElementById('sim-training-notice');
+            const detail = document.getElementById('sim-training-detail');
+            const btn    = document.getElementById('sim-btn');
+            if (_brainTrained) {
+                badge.textContent = '✓ IA Lista';
+                badge.style.cssText = 'background:rgba(34,197,94,.1);color:#22c55e;border-color:rgba(34,197,94,.3);font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;border-width:1px;border-style:solid';
+                notice.classList.add('hidden');
+                btn.disabled = false; btn.classList.remove('opacity-40', 'cursor-not-allowed');
+            } else {
+                badge.textContent = '⚙ IA entrenando...';
+                badge.style.cssText = 'background:rgba(234,179,8,.1);color:#eab308;border-color:rgba(234,179,8,.3);font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;border-width:1px;border-style:solid';
+                notice.classList.remove('hidden');
+                if (d.log_count) detail.textContent = `${d.log_count} pasos completados. OK: ${d.log_levels?.OK || 0}  Errores: ${d.log_levels?.ERROR || 0}`;
+                btn.disabled = true; btn.classList.add('opacity-40', 'cursor-not-allowed');
+            }
+        } catch(e) {}
+    }
+
     async function runSimulation() {
+        if (!_brainTrained) {
+            const errorEl = document.getElementById('sim-error');
+            errorEl.textContent = '⚙ La IA aún está entrenando. Esperá que el badge superior diga "✓ IA Lista".';
+            errorEl.classList.remove('hidden');
+            return;
+        }
         const btn = document.getElementById('sim-btn');
         const btnText = document.getElementById('sim-btn-text');
         const resultEl = document.getElementById('sim-result');
         const errorEl = document.getElementById('sim-error');
-        btnText.textContent = '⏳ Procesando...';
+        btnText.textContent = '⏳ Analizando con IA...';
         btn.disabled = true; btn.classList.add('opacity-60');
         resultEl.classList.add('hidden'); errorEl.classList.add('hidden');
         const payload = {
@@ -940,7 +982,13 @@
         try {
             const res = await fetch('/api/simular', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Error en el servidor');
+            if (res.status === 503) {
+                // IA aún entrenando
+                _brainTrained = false;
+                await checkBrainStatus();
+                throw new Error(data.detail || 'El modelo IA aún está entrenando. Por favor esperá unos minutos.');
+            }
+            if (!res.ok) throw new Error(data.detail || data.error || 'Error en el servidor');
             const pred = data.prediction || data;
             const riskEl = document.getElementById('sim-res-risk');
             const risk = pred.risk_level || pred.risk || '—';
@@ -949,10 +997,11 @@
             if (risk === 'MEDIO')   riskEl.classList.add('risk-med');
             if (risk === 'ALTO')    riskEl.classList.add('risk-high');
             if (risk === 'CRITICO') riskEl.classList.add('risk-crit');
-            const prob = pred.probability ?? pred.flood_probability ?? '—';
-            document.getElementById('sim-res-prob').textContent = typeof prob === 'number' ? prob.toFixed(1) + '%' : prob;
+            // Probabilidad EXACTA con 2 decimales
+            const prob = pred.probability ?? pred.flood_probability;
+            document.getElementById('sim-res-prob').textContent = typeof prob === 'number' ? prob.toFixed(2) + '%' : '—';
             document.getElementById('sim-res-time').textContent = pred.estimated_flood_time || pred.flood_time || 'N/A';
-            document.getElementById('sim-res-conf').textContent = pred.confidence ? (pred.confidence * 100).toFixed(0) + '%' : '—';
+            document.getElementById('sim-res-conf').textContent = pred.confidence != null ? (pred.confidence * 100).toFixed(1) + '%' : '—';
             document.getElementById('sim-res-msg').textContent  = pred.message || pred.detail || '';
             resultEl.classList.remove('hidden');
         } catch (err) {
@@ -960,7 +1009,8 @@
             errorEl.classList.remove('hidden');
         } finally {
             btnText.textContent = '▶ Ejecutar Simulación IA';
-            btn.disabled = false; btn.classList.remove('opacity-60');
+            btn.disabled = !_brainTrained; btn.classList.remove('opacity-60');
+            if (!_brainTrained) btn.classList.add('opacity-40');
         }
     }
 
@@ -968,11 +1018,13 @@
     window.addEventListener('load', () => {
         initMap();
         initChart();
+        checkBrainStatus();
         fetchSystemData();
         fetchOpenMeteoData();
         setInterval(fetchSystemData, 3000);
         setInterval(fetchOpenMeteoData, 60000);
         setInterval(pollTrainingLogs, 2000);
+        setInterval(checkBrainStatus, 10000);
     });
 </script>
 </body>
