@@ -1,0 +1,8 @@
+[Hardware] Intentando conectar a la microbit en /dev/ttyACM0...
+=============================================
+ SPATI — Sistema de Alerta Temprana
+ Dashboard en http://localhost:3000
+ Core IA en: http://localhost:8000
+ Microbit: /dev/ttyACM0
+=============================================
+[Hardware] Error puerto serial: Error: No such file or directory, cannot open /dev/ttyACM0
