@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPATI — Guía de Datos y Metodología</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+    body { background:#0a0f1e; color:#e2e8f0; font-family:'Segoe UI',system-ui,sans-serif; }
+    .glass { background:rgba(15,23,42,0.85); backdrop-filter:blur(12px); border:1px solid #1e3a5f; }
+    .card  { background:#0f1e35; border:1px solid #1e3a5f; border-radius:12px; padding:20px; }
+    .badge { font-size:10px; font-weight:700; letter-spacing:.08em; padding:2px 10px; border-radius:20px; }
+    .badge-blue   { background:rgba(59,130,246,.15); color:#60a5fa; border:1px solid rgba(59,130,246,.3); }
+    .badge-green  { background:rgba(34,197,94,.15);  color:#22c55e; border:1px solid rgba(34,197,94,.3); }
+    .badge-yellow { background:rgba(234,179,8,.15);  color:#eab308; border:1px solid rgba(234,179,8,.3); }
+    .badge-red    { background:rgba(239,68,68,.15);  color:#ef4444; border:1px solid rgba(239,68,68,.3); }
+    .badge-purple { background:rgba(168,85,247,.15); color:#a855f7; border:1px solid rgba(168,85,247,.3); }
+    .section-title {
+        font-size:11px; font-weight:800; letter-spacing:.15em; text-transform:uppercase;
+        color:#64748b; margin-bottom:16px; padding-bottom:10px;
+        border-bottom:1px solid #1e3a5f;
+    }
+    .concept-row { display:flex; gap:12px; align-items:flex-start; padding:12px 0; border-bottom:1px solid rgba(30,58,95,.4); }
+    .concept-row:last-child { border-bottom:none; }
+    .concept-icon { font-size:24px; flex-shrink:0; width:36px; text-align:center; }
+    .concept-name { font-size:12px; font-weight:700; color:#93c5fd; margin-bottom:2px; }
+    .concept-desc { font-size:12px; color:#94a3b8; line-height:1.6; }
+    .concept-val  { font-size:11px; color:#64748b; margin-top:4px; font-family:monospace; }
+    .risk-block { border-left:4px solid; border-radius:4px; padding:10px 14px; margin-bottom:8px; }
+    .risk-bajo   { border-color:#22c55e; background:rgba(34,197,94,.08); }
+    .risk-medio  { border-color:#eab308; background:rgba(234,179,8,.08); }
+    .risk-alto   { border-color:#f97316; background:rgba(249,115,22,.08); }
+    .risk-critico{ border-color:#ef4444; background:rgba(239,68,68,.08); }
+    .formula { background:#020c1a; border:1px solid #1e3a5f; border-radius:8px; padding:12px 16px; font-family:monospace; font-size:12px; color:#7dd3fc; margin:8px 0; }
+    .api-card { border:1px solid #1e3a5f; border-radius:10px; padding:14px; }
+    .api-dot  { width:8px; height:8px; border-radius:50%; flex-shrink:0; margin-top:3px; }
+    .step-num { width:28px; height:28px; border-radius:50%; background:#1e3a5f; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; flex-shrink:0; }
+    ::-webkit-scrollbar { width:6px } ::-webkit-scrollbar-track { background:#0a0f1e }
+    ::-webkit-scrollbar-thumb { background:#1e3a5f; border-radius:3px }
+    .tab-btn { padding:8px 16px; border-radius:6px; font-size:12px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; cursor:pointer; transition:all .2s; border:1px solid #1e3a5f; color:#64748b; background:transparent; }
+    .tab-btn.active { background:#1e3a5f; color:#93c5fd; border-color:#3b82f6; }
+    .tab-pane { display:none; }
+    .tab-pane.active { display:block; }
+    .stat-item { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(30,58,95,.4); font-size:12px; }
+    .stat-item:last-child { border-bottom:none; }
+    .live-val { font-family:monospace; color:#60a5fa; font-weight:700; }
+    @keyframes pulse2 { 0%,100%{opacity:1} 50%{opacity:.4} }
+    .pulsing { animation:pulse2 2s infinite; }
+    .arch-box { border:1px solid #1e3a5f; border-radius:8px; padding:12px; text-align:center; font-size:11px; }
+    .arch-arrow { color:#334155; font-size:20px; display:flex; align-items:center; }
+</style>
+</head>
+<body>
+
+<nav class="glass sticky top-0 z-50 shadow-lg">
+<div class="max-w-6xl mx-auto px-6 py-3 flex justify-between items-center">
+    <div class="flex items-center gap-4">
+        <a href="/" class="text-slate-400 hover:text-white text-sm font-semibold transition">← Panel</a>
+        <span class="text-slate-700">|</span>
+        <span class="text-lg font-black text-blue-400">SPATI</span>
+        <span class="text-xs text-slate-500 hidden md:block">Guía de Datos y Metodología</span>
+    </div>
+    <div class="flex items-center gap-3">
+        <a href="/datos" class="text-xs text-slate-400 hover:text-blue-400 transition font-semibold">Datos</a>
+        <a href="/simulacion" class="text-xs text-slate-400 hover:text-blue-400 transition font-semibold">Simulación</a>
+        <span class="badge badge-green" id="status-badge">● CARGANDO</span>
+    </div>
+</div>
+</nav>
+
+<main class="max-w-6xl mx-auto px-6 py-8 space-y-8">
+
+<!-- HERO -->
+<div class="card">
+    <div class="flex flex-col md:flex-row gap-6 items-start">
+        <div class="flex-1">
+            <div class="text-xs font-bold text-blue-400 uppercase tracking-widest mb-2">Documentación del Sistema</div>
+            <h1 class="text-3xl font-black mb-3">¿Cómo funciona SPATI?</h1>
+            <p class="text-slate-400 text-sm leading-relaxed mb-4">
+                SPATI (<strong class="text-slate-300">S</strong>istema de <strong class="text-slate-300">P</strong>redicción con 
+                <strong class="text-slate-300">A</strong>lerta <strong class="text-slate-300">T</strong>emprana de 
+                <strong class="text-slate-300">I</strong>nundaciones) integra sensores físicos, datos satelitales reales 
+                y un motor de inteligencia artificial de múltiples capas para predecir eventos de inundación 
+                con horas de anticipación.
+            </p>
+            <div class="flex flex-wrap gap-2">
+                <span class="badge badge-blue">Sensores IoT (Microbit)</span>
+                <span class="badge badge-green">APIs Satelitales</span>
+                <span class="badge badge-purple">IA Ensemble</span>
+                <span class="badge badge-yellow">Física Hidrológica</span>
+                <span class="badge badge-red">PostgreSQL</span>
+            </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3 min-w-[200px]">
+            <div class="arch-box">
+                <div class="text-2xl mb-1">🛰️</div>
+                <div class="text-blue-400 font-bold">Satélites</div>
+                <div class="text-slate-500">NASA + ESA</div>
+            </div>
+            <div class="arch-box">
+                <div class="text-2xl mb-1">📡</div>
+                <div class="text-cyan-400 font-bold">Sensores</div>
+                <div class="text-slate-500">Microbit V2</div>
+            </div>
+            <div class="arch-box">
+                <div class="text-2xl mb-1">🤖</div>
+                <div class="text-purple-400 font-bold">Core IA</div>
+                <div class="text-slate-500">Ensemble ML</div>
+            </div>
+            <div class="arch-box">
+                <div class="text-2xl mb-1">⚠️</div>
+                <div class="text-red-400 font-bold">Alertas</div>
+                <div class="text-slate-500">Tiempo Real</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TABS -->
+<div class="flex gap-2 flex-wrap">
+    <button class="tab-btn active" onclick="showTab('sensores')">🔬 Sensores</button>
+    <button class="tab-btn" onclick="showTab('apis')">🛰️ Satélites y APIs</button>
+    <button class="tab-btn" onclick="showTab('fisica')">🌊 Física Hidrológica</button>
+    <button class="tab-btn" onclick="showTab('ia')">🤖 Motor IA</button>
+    <button class="tab-btn" onclick="showTab('riesgo')">⚠️ Niveles de Riesgo</button>
+    <button class="tab-btn" onclick="showTab('live')">📊 Estado en Vivo</button>
+</div>
+
+<!-- TAB: SENSORES -->
+<div id="tab-sensores" class="tab-pane active space-y-4">
+    <div class="card">
+        <div class="section-title">Sensores Físicos — BBC Micro:bit V2</div>
+        <div class="mb-4 p-3 rounded bg-blue-900/20 border border-blue-800/50 text-sm text-blue-300">
+            <strong>Nota importante:</strong> Los datos de sensores solo se muestran cuando la Microbit está 
+            físicamente conectada por USB. Si no hay sensores conectados, el dashboard muestra "Sin sensor" 
+            para esos valores. Nunca se muestran datos inventados.
+        </div>
+        <div class="concept-row">
+            <div class="concept-icon">💧</div>
+            <div class="flex-1">
+                <div class="concept-name">Nivel de Agua (nivel_vaso)</div>
+                <div class="concept-desc">
+                    Mide la altura del agua en el recipiente sensor usando un sensor de nivel ultrasónico 
+                    o de capacitancia. El valor ADC (0–1023) se mapea a centímetros según la calibración física del sensor.
+                </div>
+                <div class="concept-val">Unidades: cm | Rango ADC: 0–1023 | Pin: P0 (Microbit)</div>
+            </div>
+            <span class="badge badge-blue">Microbit</span>
+        </div>
+        <div class="concept-row">
+            <div class="concept-icon">🌱</div>
+            <div class="flex-1">
+                <div class="concept-name">Humedad del Suelo (humedad_suelo_1/2/3)</div>
+                <div class="concept-desc">
+                    Sensores capacitivos de humedad de suelo. Miden la constante dieléctrica del suelo, 
+                    que varía con el contenido de agua. Valores bajos = suelo seco; altos = suelo saturado.
+                    Si la Microbit solo envía un sensor, los tres valores serán iguales.
+                </div>
+                <div class="concept-val">Unidades: % | Rango ADC: 0–1023 → 0–100% | Pines: P1, P2, P3</div>
+            </div>
+            <span class="badge badge-green">Microbit</span>
+        </div>
+        <div class="concept-row">
+            <div class="concept-icon">🌧️</div>
+            <div class="flex-1">
+                <div class="concept-name">Lluvia (lluvia_mm)</div>
+                <div class="concept-desc">
+                    Pluviómetro de balancín. Cada basculada equivale a un volumen de agua conocido (típicamente 0.2mm). 
+                    El conteo acumulado se convierte a mm de precipitación. Es el input principal del modelo hidrológico.
+                </div>
+                <div class="concept-val">Unidades: mm | Resolución: 0.2mm por pulso | Pin: P4</div>
+            </div>
+            <span class="badge badge-yellow">Microbit</span>
+        </div>
+        <div class="mt-4 p-4 bg-slate-900 rounded-lg border border-slate-700">
+            <div class="text-xs font-bold text-slate-400 mb-2">FORMATO DE DATOS — Puerto Serial (115200 baud)</div>
+            <div class="formula">lluvia:23.5,humedad:68.2,vaso:145.0</div>
+            <div class="text-xs text-slate-500 mt-2">
+                Los campos adicionales (humedad2, humedad3) se envían si la Microbit tiene más sensores configurados.
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TAB: APIS / SATÉLITES -->
+<div id="tab-apis" class="tab-pane space-y-4">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+        <div class="card">
+            <div class="flex items-start gap-3 mb-3">
+                <div class="text-3xl">🛸</div>
+                <div>
+                    <div class="font-bold text-blue-300">NASA POWER</div>
+                    <div class="text-xs text-slate-500">Atmospheric Science Data Center</div>
+                    <span class="badge badge-green">Gratuita · Sin clave</span>
+                </div>
+            </div>
+            <div class="text-xs text-slate-400 leading-relaxed mb-3">
+                Datos satelitales derivados de múltiples misiones NASA (CERES, MERRA-2, GEOS-5). 
+                Actualización horaria con resolución de 0.5° × 0.625° (~55km).
+            </div>
+            <div class="space-y-1 text-xs">
+                <div class="stat-item"><span class="text-slate-400">T2M</span><span class="text-blue-300">Temperatura a 2m (°C)</span></div>
+                <div class="stat-item"><span class="text-slate-400">PRECTOTCORR</span><span class="text-blue-300">Precipitación corregida (mm/h)</span></div>
+                <div class="stat-item"><span class="text-slate-400">RH2M</span><span class="text-blue-300">Humedad relativa 2m (%)</span></div>
+                <div class="stat-item"><span class="text-slate-400">GWETPROF</span><span class="text-blue-300">Humedad perfil del suelo (0-1)</span></div>
+                <div class="stat-item"><span class="text-slate-400">GWETROOT</span><span class="text-blue-300">Humedad zona radicular (0-1)</span></div>
+                <div class="stat-item"><span class="text-slate-400">GWETTOP</span><span class="text-blue-300">Humedad superficie (0-1)</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="flex items-start gap-3 mb-3">
+                <div class="text-3xl">🌍</div>
+                <div>
+                    <div class="font-bold text-green-300">Open-Meteo</div>
+                    <div class="text-xs text-slate-500">Modelos NWP de código abierto</div>
+                    <span class="badge badge-green">Gratuita · Sin clave</span>
+                </div>
+            </div>
+            <div class="text-xs text-slate-400 leading-relaxed mb-3">
+                Combinación de modelos numéricos de predicción del tiempo (GFS, ICON, ECMWF). 
+                Resolución espacial de 1-11 km, actualización cada 1-6 horas.
+            </div>
+            <div class="space-y-1 text-xs">
+                <div class="stat-item"><span class="text-slate-400">precipitation</span><span class="text-green-300">Precipitación (mm/h)</span></div>
+                <div class="stat-item"><span class="text-slate-400">precipitation_probability</span><span class="text-green-300">Probabilidad lluvia (%)</span></div>
+                <div class="stat-item"><span class="text-slate-400">soil_moisture_0_1cm</span><span class="text-green-300">Humedad capa 0-1cm (m³/m³)</span></div>
+                <div class="stat-item"><span class="text-slate-400">soil_moisture_1_3cm</span><span class="text-green-300">Humedad capa 1-3cm (m³/m³)</span></div>
+                <div class="stat-item"><span class="text-slate-400">windspeed_10m</span><span class="text-green-300">Viento 10m (km/h)</span></div>
+                <div class="stat-item"><span class="text-slate-400">temperature_2m</span><span class="text-green-300">Temperatura 2m (°C)</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="flex items-start gap-3 mb-3">
+                <div class="text-3xl">⛰️</div>
+                <div>
+                    <div class="font-bold text-yellow-300">Open-Elevation (SRTM)</div>
+                    <div class="text-xs text-slate-500">Shuttle Radar Topography Mission</div>
+                    <span class="badge badge-green">Gratuita · Sin clave</span>
+                </div>
+            </div>
+            <div class="text-xs text-slate-400 leading-relaxed mb-3">
+                Datos de elevación del terreno de la misión SRTM de la NASA (2000). Resolución de 30 metros. 
+                Utilizado para calcular relieves, pendientes y modelar el flujo de agua en la superficie.
+            </div>
+            <div class="space-y-1 text-xs">
+                <div class="stat-item"><span class="text-slate-400">elevation_m</span><span class="text-yellow-300">Elevación sobre nivel del mar (m)</span></div>
+                <div class="stat-item"><span class="text-slate-400">grid_NxN</span><span class="text-yellow-300">Malla de elevación para simulación</span></div>
+                <div class="stat-item"><span class="text-slate-400">slope</span><span class="text-yellow-300">Pendiente calculada (%)</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="flex items-start gap-3 mb-3">
+                <div class="text-3xl">💨</div>
+                <div>
+                    <div class="font-bold text-purple-300">Windy API</div>
+                    <div class="text-xs text-slate-500">ECMWF Ensemble Forecast</div>
+                    <span class="badge badge-yellow">Requiere clave API</span>
+                </div>
+            </div>
+            <div class="text-xs text-slate-400 leading-relaxed mb-3">
+                Pronóstico de alta resolución del modelo ECMWF. Incluye datos de viento en capas, 
+                tipo de precipitación y humedad de suelo a nivel superficial.
+            </div>
+            <div class="space-y-1 text-xs">
+                <div class="stat-item"><span class="text-slate-400">wind_u / wind_v</span><span class="text-purple-300">Componentes vectoriales del viento</span></div>
+                <div class="stat-item"><span class="text-slate-400">rain</span><span class="text-purple-300">Lluvia ECMWF (mm/h)</span></div>
+                <div class="stat-item"><span class="text-slate-400">ptype</span><span class="text-purple-300">Tipo de precipitación (lluvia/nieve/granizo)</span></div>
+                <div class="stat-item"><span class="text-slate-400">smc_0_7cm</span><span class="text-purple-300">Humedad suelo superficial (m³/m³)</span></div>
+            </div>
+            <div class="mt-3 text-xs text-slate-500 italic">
+                Si no hay clave configurada, este módulo se omite automáticamente — los demás continúan funcionando.
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<!-- TAB: FÍSICA HIDROLÓGICA -->
+<div id="tab-fisica" class="tab-pane space-y-4">
+    <div class="card">
+        <div class="section-title">Motor de Física Hidrológica — Cálculos Reales</div>
+
+        <div class="concept-row">
+            <div class="concept-icon">📐</div>
+            <div class="flex-1">
+                <div class="concept-name">Método SCS Curve Number (CN)</div>
+                <div class="concept-desc">
+                    Calcula el escurrimiento superficial (runoff) basado en la lluvia acumulada y las 
+                    características del suelo. El CN varía entre 0 y 100: suelos con buen drenaje tienen 
+                    CN bajos; suelos impermeables o saturados tienen CN altos (90-100).
+                </div>
+                <div class="formula">
+                    S = (25400 / CN) - 254<br>
+                    Q = (P - 0.2·S)² / (P + 0.8·S)  [si P > 0.2·S]
+                </div>
+                <div class="concept-val">P = precipitación (mm) | S = retención potencial máxima | Q = escurrimiento (mm)</div>
+            </div>
+        </div>
+
+        <div class="concept-row">
+            <div class="concept-icon">💧</div>
+            <div class="flex-1">
+                <div class="concept-name">Modelo de Infiltración Green-Ampt</div>
+                <div class="concept-desc">
+                    Describe cómo el agua penetra en el suelo a lo largo del tiempo. La tasa de 
+                    infiltración decrece exponencialmente conforme el suelo se satura. Cuando la lluvia 
+                    supera la tasa de infiltración, el excedente genera escurrimiento superficial.
+                </div>
+                <div class="formula">
+                    f(F) = K_s · (1 + ψ·Δθ / F)<br>
+                    K_s = 1.25 mm/h | ψ = 16.7 mm (succión) | Δθ = porosidad - humedad_inicial
+                </div>
+                <div class="concept-val">K_s = conductividad hidráulica saturada | ψ = succión mátrica | Δθ = déficit de humedad</div>
+            </div>
+        </div>
+
+        <div class="concept-row">
+            <div class="concept-icon">📈</div>
+            <div class="flex-1">
+                <div class="concept-name">Índice de Saturación Dinámica</div>
+                <div class="concept-desc">
+                    Usa una ecuación diferencial ordinaria (ODE) para simular cómo evoluciona el nivel 
+                    de saturación del suelo con el tiempo bajo una lluvia continua. Cuando la saturación 
+                    supera el 90%, el umbral de escurrimiento se activa automáticamente.
+                </div>
+                <div class="formula">
+                    dS/dt = -k·(S - S_eq) + R(t)<br>
+                    k = 0.08 h⁻¹ | S_eq = 40.0% (equilibrio) | R(t) = tasa de lluvia
+                </div>
+                <div class="concept-val">Resuelto numéricamente con scipy.integrate.odeint en pasos de 30 minutos</div>
+            </div>
+        </div>
+
+        <div class="concept-row">
+            <div class="concept-icon">🔢</div>
+            <div class="flex-1">
+                <div class="concept-name">Ajuste AMC (Condición Antecedente de Humedad)</div>
+                <div class="concept-desc">
+                    El CN se ajusta automáticamente según la humedad previa del suelo (AMC). 
+                    AMC I = suelo seco; AMC II = condición normal; AMC III = suelo muy húmedo o saturado. 
+                    Esto captura el "efecto memoria" del suelo.
+                </div>
+                <div class="formula">
+                    AMC I  (humedad &lt; 30%): CN_I  = CN_II / (2.281 - 0.01281·CN_II)<br>
+                    AMC III(humedad &gt; 80%): CN_III = CN_II / (0.427 + 0.00573·CN_II)
+                </div>
+            </div>
+        </div>
+
+        <div class="concept-row">
+            <div class="concept-icon">🌊</div>
+            <div class="flex-1">
+                <div class="concept-name">Simulación de Flujo de Agua en Terreno</div>
+                <div class="concept-desc">
+                    Para la página de simulación, usamos ecuaciones de aguas someras simplificadas (SWE).
+                    En una malla de elevación real (de SRTM), calculamos cómo el agua fluye desde celdas 
+                    de mayor a menor superficie libre de agua, acumulándose en depresiones y valles.
+                </div>
+                <div class="formula">
+                    h_nueva = h + lluvia - Σ flujos_salientes + Σ flujos_entrantes<br>
+                    flujo = min(h_i, α·(S_i - S_j))  | S = elevación + profundidad_agua<br>
+                    α = coeficiente de flujo (0.25-0.5)
+                </div>
+                <div class="concept-val">Resolución espacial: datos SRTM 30m | Δt = 1 segundo simulado | Malla: hasta 40×40 celdas</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TAB: MOTOR IA -->
+<div id="tab-ia" class="tab-pane space-y-4">
+    <div class="card">
+        <div class="section-title">Arquitectura del Core IA — OmniBrain v10.0</div>
+
+        <div class="mb-6">
+            <div class="text-sm font-bold text-slate-300 mb-3">Pipeline de Predicción</div>
+            <div class="flex items-center gap-2 flex-wrap">
+                <div class="arch-box flex-1 min-w-[100px]">
+                    <div class="text-lg">📡</div>
+                    <div class="text-blue-400 font-bold text-xs">Sensores</div>
+                    <div class="text-slate-500 text-[10px]">Microbit + APIs</div>
+                </div>
+                <div class="arch-arrow">→</div>
+                <div class="arch-box flex-1 min-w-[100px]">
+                    <div class="text-lg">⚙️</div>
+                    <div class="text-yellow-400 font-bold text-xs">Features</div>
+                    <div class="text-slate-500 text-[10px]">FFT + Wavelet + Rolling</div>
+                </div>
+                <div class="arch-arrow">→</div>
+                <div class="arch-box flex-1 min-w-[100px]">
+                    <div class="text-lg">🧠</div>
+                    <div class="text-purple-400 font-bold text-xs">Ensemble</div>
+                    <div class="text-slate-500 text-[10px]">5 modelos paralelos</div>
+                </div>
+                <div class="arch-arrow">→</div>
+                <div class="arch-box flex-1 min-w-[100px]">
+                    <div class="text-lg">📊</div>
+                    <div class="text-green-400 font-bold text-xs">Monte Carlo</div>
+                    <div class="text-slate-500 text-[10px]">1000 simulaciones</div>
+                </div>
+                <div class="arch-arrow">→</div>
+                <div class="arch-box flex-1 min-w-[100px]">
+                    <div class="text-lg">⚠️</div>
+                    <div class="text-red-400 font-bold text-xs">Predicción</div>
+                    <div class="text-slate-500 text-[10px]">Riesgo + P90/P99</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+                <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Modelos del Ensemble</div>
+
+                <div class="concept-row">
+                    <div class="concept-icon text-sm">🌲</div>
+                    <div class="flex-1">
+                        <div class="concept-name">Random Forest + XGBoost + LightGBM + CatBoost (40%)</div>
+                        <div class="concept-desc text-xs">Ensemble de árboles de decisión. Maneja bien no-linealidades y datos tabulares. Peso mayor en la predicción final por su robustez.</div>
+                    </div>
+                </div>
+                <div class="concept-row">
+                    <div class="concept-icon text-sm">🔮</div>
+                    <div class="flex-1">
+                        <div class="concept-name">Transformer (Atención Multi-Cabeza) (20%)</div>
+                        <div class="concept-desc text-xs">Captura dependencias de largo plazo en series temporales. Fundamental para detectar patrones cíclicos estacionales.</div>
+                    </div>
+                </div>
+                <div class="concept-row">
+                    <div class="concept-icon text-sm">🔄</div>
+                    <div class="flex-1">
+                        <div class="concept-name">BiLSTM (LSTM Bidireccional) (20%)</div>
+                        <div class="concept-desc text-xs">Procesa la serie temporal hacia adelante y hacia atrás. Ideal para detectar la tasa de cambio (velocidad) del nivel de agua.</div>
+                    </div>
+                </div>
+                <div class="concept-row">
+                    <div class="concept-icon text-sm">〰️</div>
+                    <div class="flex-1">
+                        <div class="concept-name">TCN (Red Convolucional Temporal) (10%)</div>
+                        <div class="concept-desc text-xs">Convoluciones causales con campo receptivo exponencial. Computacionalmente eficiente para secuencias largas.</div>
+                    </div>
+                </div>
+                <div class="concept-row">
+                    <div class="concept-icon text-sm">🔁</div>
+                    <div class="flex-1">
+                        <div class="concept-name">TF Hybrid (TensorFlow LSTM+CNN) (10%)</div>
+                        <div class="concept-desc text-xs">Extrae características locales con CNN y temporales con LSTM. Alternativa entrenada con TensorFlow para diversidad del ensemble.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Variables de Salida</div>
+
+                <div class="space-y-2">
+                    <div class="api-card">
+                        <div class="text-xs font-bold text-blue-300 mb-1">risk_score</div>
+                        <div class="text-xs text-slate-400">Puntuación bruta de riesgo (0-250). Base para calcular probabilidad porcentual.</div>
+                    </div>
+                    <div class="api-card">
+                        <div class="text-xs font-bold text-green-300 mb-1">probability (%)</div>
+                        <div class="text-xs text-slate-400">Probabilidad de inundación 0-100%. Derivada del score normalizado.</div>
+                    </div>
+                    <div class="api-card">
+                        <div class="text-xs font-bold text-yellow-300 mb-1">P90 / P99 (Monte Carlo)</div>
+                        <div class="text-xs text-slate-400">Percentiles 90 y 99 de 1000 simulaciones con ruido gaussiano. El P99 activa el trigger hidrológico.</div>
+                    </div>
+                    <div class="api-card">
+                        <div class="text-xs font-bold text-purple-300 mb-1">CI Lower / Upper</div>
+                        <div class="text-xs text-slate-400">Intervalo de confianza al 95% basado en la varianza entre modelos del ensemble.</div>
+                    </div>
+                    <div class="api-card">
+                        <div class="text-xs font-bold text-red-300 mb-1">hydro_risk_trigger</div>
+                        <div class="text-xs text-slate-400">Trigger físico: activo cuando humedad>90% Y escurrimiento>15mm. Sobreescribe la predicción IA con el P99.</div>
+                    </div>
+                    <div class="api-card">
+                        <div class="text-xs font-bold text-orange-300 mb-1">anomaly_flag</div>
+                        <div class="text-xs text-slate-400">Detector de anomalías (IsolationForest). Verdadero si los datos actuales son estadísticamente inusuales.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-4 p-4 bg-slate-900/50 rounded-lg border border-slate-700">
+            <div class="text-xs font-bold text-slate-400 uppercase mb-2">Ingeniería de Características (Feature Engineering)</div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-slate-400">
+                <div>• Medias móviles (3h a 168h)</div>
+                <div>• Desviación estándar rodante</div>
+                <div>• Transformada de Fourier (FFT)</div>
+                <div>• Energía de Wavelet</div>
+                <div>• Tasas de cambio (gradientes)</div>
+                <div>• Aceleración del nivel de agua</div>
+                <div>• Interacciones multiplicativas</div>
+                <div>• Características temporales cíclicas</div>
+                <div>• PCA (reducción dimensional)</div>
+                <div>• ICA (señales independientes)</div>
+                <div>• Transformación Yeo-Johnson</div>
+                <div>• Features hidrológicos físicos</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TAB: NIVELES DE RIESGO -->
+<div id="tab-riesgo" class="tab-pane space-y-4">
+    <div class="card">
+        <div class="section-title">Niveles de Alerta y Umbrales de Decisión</div>
+
+        <div class="risk-block risk-bajo">
+            <div class="flex justify-between items-center mb-1">
+                <span class="font-bold text-green-400 text-sm">🟢 BAJO</span>
+                <span class="text-xs text-slate-400">Probabilidad: 0 – 24%</span>
+            </div>
+            <div class="text-xs text-slate-300">
+                El sistema no detecta señales de inundación. El suelo está en condición normal. 
+                No se requiere acción. Se continúa el monitoreo rutinario.
+            </div>
+            <div class="text-xs text-slate-500 mt-1">Tiempo estimado de desborde: No aplica (N/A)</div>
+        </div>
+
+        <div class="risk-block risk-medio">
+            <div class="flex justify-between items-center mb-1">
+                <span class="font-bold text-yellow-400 text-sm">🟡 MEDIO</span>
+                <span class="text-xs text-slate-400">Probabilidad: 25 – 49%</span>
+            </div>
+            <div class="text-xs text-slate-300">
+                Se detectan condiciones de lluvia moderada o suelo húmedo. El riesgo es latente 
+                pero no inminente. Se recomienda preparación preventiva y monitoreo aumentado.
+            </div>
+            <div class="text-xs text-slate-500 mt-1">Tiempo estimado de desborde: más de 2 horas</div>
+        </div>
+
+        <div class="risk-block risk-alto">
+            <div class="flex justify-between items-center mb-1">
+                <span class="font-bold text-orange-400 text-sm">🟠 ALTO</span>
+                <span class="text-xs text-slate-400">Probabilidad: 50 – 74%</span>
+            </div>
+            <div class="text-xs text-slate-300">
+                Lluvia intensa con suelo semi-saturado. El modelo detecta tendencia de rápido aumento 
+                del nivel de agua. Se activan alertas automáticas. Se recomienda evacuar zonas de riesgo.
+            </div>
+            <div class="text-xs text-slate-500 mt-1">Tiempo estimado de desborde: ~45 minutos</div>
+        </div>
+
+        <div class="risk-block risk-critico">
+            <div class="flex justify-between items-center mb-1">
+                <span class="font-bold text-red-400 text-sm">🔴 CRÍTICO</span>
+                <span class="text-xs text-slate-400">Probabilidad: 75 – 100%</span>
+            </div>
+            <div class="text-xs text-slate-300">
+                Inundación inminente o en curso. El trigger físico puede estar activo (suelo>90% saturado, 
+                escurrimiento>15mm). El P99 del Monte Carlo confirma el evento. Evacuación inmediata necesaria.
+            </div>
+            <div class="text-xs text-slate-500 mt-1">Tiempo estimado de desborde: 15 minutos o menos</div>
+        </div>
+
+        <div class="mt-6">
+            <div class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">¿Cuándo se activa el Trigger Hidrológico?</div>
+            <div class="formula">
+                hydro_risk_trigger = True<br>
+                ↔ humedad_suelo &gt; 90%  AND  escurrimiento (runoff) &gt; 15 mm<br>
+                ↔ OR tasa_subida_nivel &gt; 2.5 cm/min
+            </div>
+            <div class="text-xs text-slate-400 mt-2">
+                Cuando el trigger está activo, la predicción final se reemplaza por el <strong class="text-yellow-400">P99 de Monte Carlo</strong> 
+                (peor escenario del 1% superior de 1000 simulaciones), garantizando alertas conservadoras.
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TAB: ESTADO EN VIVO -->
+<div id="tab-live" class="tab-pane space-y-4">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+        <div class="card">
+            <div class="section-title">Core IA — Estado Actual</div>
+            <div id="live-ia-status" class="space-y-2 text-sm">
+                <div class="flex items-center gap-2 text-slate-400">
+                    <div class="w-2 h-2 rounded-full bg-yellow-400 pulsing"></div>
+                    <span>Cargando datos del sistema...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-title">Microbit — Sensores Físicos</div>
+            <div id="live-microbit-status" class="space-y-2 text-sm">
+                <div class="flex items-center gap-2 text-slate-400">
+                    <div class="w-2 h-2 rounded-full bg-yellow-400 pulsing"></div>
+                    <span>Verificando conexión...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-title">Última Predicción IA</div>
+            <div id="live-prediction" class="space-y-1">
+                <div class="stat-item"><span class="text-slate-400">Nivel de Riesgo</span><span class="live-val" id="lv-risk">—</span></div>
+                <div class="stat-item"><span class="text-slate-400">Probabilidad Exacta</span><span class="live-val" id="lv-prob">—%</span></div>
+                <div class="stat-item"><span class="text-slate-400">Score Bruto</span><span class="live-val" id="lv-score">—</span></div>
+                <div class="stat-item"><span class="text-slate-400">Tiempo a Desborde</span><span class="live-val" id="lv-flood">—</span></div>
+                <div class="stat-item"><span class="text-slate-400">Trigger Hidrológico</span><span class="live-val" id="lv-hydro">—</span></div>
+                <div class="stat-item"><span class="text-slate-400">Anomalía Detectada</span><span class="live-val" id="lv-anomaly">—</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-title">APIs Satelitales — Disponibilidad</div>
+            <div id="live-apis" class="space-y-2 text-xs">
+                <div class="flex justify-between items-center py-1 border-b border-slate-800">
+                    <span class="text-slate-400">NASA POWER</span>
+                    <span class="live-val" id="api-nasa">Verificando...</span>
+                </div>
+                <div class="flex justify-between items-center py-1 border-b border-slate-800">
+                    <span class="text-slate-400">Open-Meteo</span>
+                    <span class="live-val" id="api-om">Verificando...</span>
+                </div>
+                <div class="flex justify-between items-center py-1 border-b border-slate-800">
+                    <span class="text-slate-400">Open-Elevation</span>
+                    <span class="live-val" id="api-elev">Verificando...</span>
+                </div>
+                <div class="flex justify-between items-center py-1">
+                    <span class="text-slate-400">Windy</span>
+                    <span class="live-val" id="api-windy">Verificando...</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="section-title">Datos OpenMeteo en Tiempo Real</div>
+        <div id="live-openmeteo" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div class="text-center py-3 text-slate-500">Cargando datos meteorológicos...</div>
+        </div>
+    </div>
+</div>
+
+</main>
+
+<script>
+function showTab(name) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('tab-' + name).classList.add('active');
+    event.target.classList.add('active');
+}
+
+async function loadLiveData() {
+    try {
+        const [statusRes, mbRes, omRes] = await Promise.all([
+            fetch('/api/status').then(r => r.json()).catch(() => null),
+            fetch('/api/microbit-status').then(r => r.json()).catch(() => null),
+            fetch('/api/openmeteo').then(r => r.json()).catch(() => null),
+        ]);
+
+        // Estado IA
+        if (statusRes) {
+            const ai = statusRes.ai || {};
+            const badge = document.getElementById('status-badge');
+            if (ai.brain_trained) {
+                badge.textContent = '● SISTEMA ACTIVO';
+                badge.className = 'badge badge-green';
+            } else {
+                badge.textContent = '● ENTRENANDO';
+                badge.className = 'badge badge-yellow';
+            }
+
+            document.getElementById('live-ia-status').innerHTML = `
+                <div class="stat-item"><span class="text-slate-400">Motor IA</span><span class="live-val">${ai.brain_trained ? '✔ ENTRENADO' : '⏳ ENTRENANDO'}</span></div>
+                <div class="stat-item"><span class="text-slate-400">Microbit conectada</span><span class="live-val">${statusRes.microbit?.connected ? '✔ SÍ' : '✘ NO'}</span></div>
+                <div class="stat-item"><span class="text-slate-400">Datos sensor frescos</span><span class="live-val">${statusRes.microbit?.data_fresh ? '✔ SÍ' : '✘ NO'}</span></div>
+            `;
+
+            document.getElementById('lv-risk').textContent = ai.risk || '—';
+            document.getElementById('lv-prob').textContent = ai.exact_probability_pct != null ? ai.exact_probability_pct.toFixed(2) + '%' : '—%';
+            document.getElementById('lv-score').textContent = statusRes._raw?.current_risk_score || '—';
+            document.getElementById('lv-flood').textContent = ai.estimated_flood_time || '—';
+            document.getElementById('lv-hydro').textContent = statusRes._raw?.hydro_risk_trigger ? '⚠️ ACTIVO' : '✔ Inactivo';
+            document.getElementById('lv-anomaly').textContent = statusRes._raw?.anomaly ? '⚠️ DETECTADA' : '✔ Normal';
+        }
+
+        // Microbit
+        if (mbRes) {
+            const d = mbRes.last_data;
+            const ago = mbRes.last_timestamp ? Math.round((Date.now() - mbRes.last_timestamp) / 1000) : null;
+            document.getElementById('live-microbit-status').innerHTML = `
+                <div class="stat-item">
+                    <span class="text-slate-400">Estado</span>
+                    <span class="live-val ${mbRes.connected ? 'text-green-400' : 'text-red-400'}">${mbRes.connected ? '✔ CONECTADA' : '✘ DESCONECTADA'}</span>
+                </div>
+                <div class="stat-item"><span class="text-slate-400">Puerto</span><span class="live-val">${mbRes.port}</span></div>
+                ${d ? `
+                <div class="stat-item"><span class="text-slate-400">Lluvia</span><span class="live-val">${d.lluvia_mm} mm</span></div>
+                <div class="stat-item"><span class="text-slate-400">Humedad Suelo</span><span class="live-val">${d.humedad_suelo_1} %</span></div>
+                <div class="stat-item"><span class="text-slate-400">Nivel Vaso</span><span class="live-val">${d.nivel_vaso} cm</span></div>
+                <div class="stat-item"><span class="text-slate-400">Último dato</span><span class="live-val">hace ${ago}s</span></div>
+                ` : '<div class="text-slate-500 text-xs italic py-2">Sin datos del sensor</div>'}
+            `;
+        }
+
+        // OpenMeteo
+        if (omRes?.available && omRes.data) {
+            const d = omRes.data;
+            const fields = [
+                ['Precipitación', d.precipitation, 'mm/h'],
+                ['Prob. Lluvia', d.precipitation_probability, '%'],
+                ['Temperatura', d.temperature_2m, '°C'],
+                ['Viento', d.windspeed_10m, 'km/h'],
+                ['Humedad 0-1cm', d.soil_moisture_0_1cm, 'm³/m³'],
+                ['Humedad 1-3cm', d.soil_moisture_1_3cm, 'm³/m³'],
+                ['Humedad 3-9cm', d.soil_moisture_3_9cm, 'm³/m³'],
+                ['Humedad 9-27cm', d.soil_moisture_9_27cm, 'm³/m³'],
+            ];
+            document.getElementById('live-openmeteo').innerHTML = fields.map(([k,v,u]) =>
+                v != null ? `<div class="text-center py-2 border border-slate-800 rounded-lg">
+                    <div class="text-xs text-slate-500 mb-1">${k}</div>
+                    <div class="font-bold text-blue-300">${parseFloat(v).toFixed(2)}</div>
+                    <div class="text-xs text-slate-600">${u}</div>
+                </div>` : ''
+            ).join('');
+            document.getElementById('api-om').innerHTML = '<span class="text-green-400">✔ Disponible</span>';
+        } else {
+            document.getElementById('api-om').innerHTML = '<span class="text-yellow-400">⏳ Sin datos recientes</span>';
+        }
+
+        // APIs estáticas
+        document.getElementById('api-nasa').innerHTML = '<span class="text-green-400">✔ Activa (datos horarios)</span>';
+        document.getElementById('api-elev').innerHTML = '<span class="text-green-400">✔ Activa (SRTM 30m)</span>';
+        document.getElementById('api-windy').innerHTML = '<span class="text-slate-500">○ Según clave API .env</span>';
+
+    } catch(e) {
+        console.error('Error cargando datos en vivo:', e);
+    }
+}
+
+loadLiveData();
+setInterval(loadLiveData, 8000);
+</script>
+
+</body>
+</html>

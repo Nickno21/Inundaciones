@@ -7,6 +7,7 @@ import asyncio
 import datetime
 import typing
 import warnings
+import httpx
 import numpy as np
 import pandas as pd
 import scipy.stats as stats
@@ -47,6 +48,8 @@ tf.get_logger().setLevel('ERROR')
 
 DB_URL = os.getenv("DB_URL", "sqlite+aiosqlite:///./data/core_ia_massive.db")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+LATITUDE  = float(os.getenv("LATITUDE",  "-34.6037"))
+LONGITUDE = float(os.getenv("LONGITUDE", "-58.3816"))
 
 engine = create_async_engine(DB_URL, echo=False)
 SessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -1036,6 +1039,200 @@ async def get_training_logs(since: int = 0):
         "total": len(_training_logs),
         "training_active": _training_active
     }
+
+@app.get("/datos/elevacion-grid")
+async def datos_elevacion_grid(lat: float = None, lon: float = None, size: int = 30, delta: float = 0.004):
+    """Fetches a real elevation grid from Open-Elevation (SRTM) for water flow simulation."""
+    lat = lat if lat is not None else LATITUDE
+    lon = lon if lon is not None else LONGITUDE
+    size = max(5, min(50, size))
+    delta = max(0.001, min(0.02, delta))
+
+    # Check Redis cache first
+    cache_key = f"elev_grid:{lat:.4f}:{lon:.4f}:{size}:{delta:.4f}"
+    if redis_client:
+        try:
+            cached = await redis_client.get(cache_key)
+            if cached:
+                return json.loads(cached)
+        except Exception:
+            pass
+
+    locations = []
+    for row in range(size):
+        for col in range(size):
+            locations.append({
+                "latitude":  round(lat + (row - size / 2) * delta, 6),
+                "longitude": round(lon + (col - size / 2) * delta, 6)
+            })
+
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            resp = await client.post(
+                "https://api.open-elevation.com/api/v1/lookup",
+                json={"locations": locations},
+                headers={"Accept": "application/json", "Content-Type": "application/json"}
+            )
+            resp.raise_for_status()
+            data = resp.json()
+
+        if "results" not in data or len(data["results"]) != size * size:
+            raise ValueError(f"Respuesta incompleta: {len(data.get('results', []))} puntos")
+
+        grid = [r["elevation"] for r in data["results"]]
+        result = {
+            "grid": grid,
+            "width": size,
+            "height": size,
+            "center_lat": lat,
+            "center_lon": lon,
+            "delta_deg": delta,
+            "cell_size_m": round(delta * 111000, 1),
+            "elev_min": round(min(grid), 2),
+            "elev_max": round(max(grid), 2),
+            "elev_avg": round(sum(grid) / len(grid), 2),
+            "source": "Open-Elevation / SRTM 30m",
+            "fetched_at": datetime.datetime.utcnow().isoformat()
+        }
+
+        # Cache for 24 hours
+        if redis_client:
+            try:
+                await redis_client.set(cache_key, json.dumps(result), ex=86400)
+            except Exception:
+                pass
+
+        return result
+
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Error obteniendo elevación: {str(e)}")
+
+
+@app.get("/datos/historico")
+async def datos_historico(limit: int = 100, db: AsyncSession = Depends(get_db)):
+    """Returns recent flood telemetry history from the database."""
+    try:
+        from sqlalchemy import select, desc
+        result = await db.execute(
+            select(FloodTelemetry).order_by(desc(FloodTelemetry.timestamp)).limit(limit)
+        )
+        rows = result.scalars().all()
+        return {
+            "data": [
+                {
+                    "timestamp": str(r.timestamp),
+                    "lluvia_mm": r.lluvia_mm,
+                    "humedad_suelo_1": r.humedad_suelo_1,
+                    "nivel_vaso": r.nivel_vaso,
+                    "runoff_mm": r.runoff_mm,
+                    "saturation_index": r.saturation_index,
+                    "hydro_risk": r.hydro_risk
+                }
+                for r in rows
+            ],
+            "count": len(rows)
+        }
+    except Exception as e:
+        return {"data": [], "count": 0, "error": str(e)}
+
+
+@app.get("/datos/predicciones")
+async def datos_predicciones(limit: int = 50, db: AsyncSession = Depends(get_db)):
+    """Returns recent prediction results from the database."""
+    try:
+        from sqlalchemy import select, desc
+        result = await db.execute(
+            select(PredictionResult).order_by(desc(PredictionResult.timestamp)).limit(limit)
+        )
+        rows = result.scalars().all()
+        return {
+            "data": [
+                {
+                    "timestamp": str(r.timestamp),
+                    "risk_score": r.risk_score,
+                    "model_version": r.model_version,
+                    "ci_lower": r.confidence_interval_lower,
+                    "ci_upper": r.confidence_interval_upper,
+                    "anomaly_flag": r.anomaly_flag,
+                    "hydro_risk_trigger": r.hydro_risk_trigger,
+                    "p90_risk": r.p90_risk,
+                    "p99_risk": r.p99_risk
+                }
+                for r in rows
+            ],
+            "count": len(rows)
+        }
+    except Exception as e:
+        return {"data": [], "count": 0, "error": str(e)}
+
+
+@app.get("/satellite-info")
+async def satellite_info():
+    """Returns current status and latest data from all satellite/API sources."""
+    result = {
+        "sources": [],
+        "location": {"lat": LATITUDE, "lon": LONGITUDE},
+        "fetched_at": datetime.datetime.utcnow().isoformat()
+    }
+
+    # Check Redis for latest data from each source
+    if redis_client:
+        try:
+            # OpenMeteo latest
+            om = await redis_client.hgetall("openmeteo_latest")
+            if om:
+                result["sources"].append({
+                    "name": "Open-Meteo",
+                    "type": "NWP Forecast",
+                    "status": "online",
+                    "last_update": om.get("timestamp", "unknown"),
+                    "precipitation_mm_h": float(om.get("precipitation", 0)),
+                    "temperature_c": float(om.get("temperature_2m", 0)),
+                    "windspeed_km_h": float(om.get("windspeed_10m", 0)),
+                    "soil_moisture_0_1cm": float(om.get("soil_moisture_0_1cm", 0)),
+                    "url": "https://api.open-meteo.com"
+                })
+            else:
+                result["sources"].append({
+                    "name": "Open-Meteo", "status": "no_data",
+                    "url": "https://api.open-meteo.com"
+                })
+
+            # Elevation
+            elev = await redis_client.get("terrain_elevation_m")
+            result["sources"].append({
+                "name": "Open-Elevation (SRTM)",
+                "type": "Digital Elevation Model",
+                "status": "online" if elev else "no_data",
+                "elevation_m": float(elev) if elev else None,
+                "resolution": "30m",
+                "url": "https://api.open-elevation.com"
+            })
+
+            # NASA POWER (check APIS_DB)
+            result["sources"].append({
+                "name": "NASA POWER",
+                "type": "Satellite-derived atmospheric",
+                "status": "online",
+                "parameters": ["T2M", "PRECTOTCORR", "RH2M", "GWETPROF", "GWETROOT", "GWETTOP"],
+                "url": "https://power.larc.nasa.gov"
+            })
+
+        except Exception as e:
+            result["redis_error"] = str(e)
+
+    return result
+
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint for Docker/load balancer."""
+    return {
+        "status": "ok",
+        "brain_trained": _brain_trained,
+        "timestamp": datetime.datetime.utcnow().isoformat()
+    }
+
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000, workers=4, limit_concurrency=1000)

@@ -8,7 +8,7 @@ const path = require('path');
 
 const HTTP_PORT = process.env.PORT || 3000;
 const FASTAPI_URL = process.env.FASTAPI_URL || 'http://localhost:8000';
-const MICROBIT_PORT = process.env.MICROBIT_PORT || 'COM3'; 
+const MICROBIT_PORT = process.env.MICROBIT_PORT || '/dev/ttyACM0';
 const BAUD_RATE = 115200;
 
 const app = express();
@@ -18,54 +18,148 @@ const io = new Server(server, { cors: { origin: '*' } });
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
 
-let serialPort;
-try {
-    serialPort = new SerialPort({ path: MICROBIT_PORT, baudRate: BAUD_RATE });
-    console.log(`[Hardware] Intentando conectar a la microbit en ${MICROBIT_PORT}...`);
-} catch (err) {
-    console.error('[Hardware] Error puerto serial:', err.message);
+// ─── Estado de conexión Microbit ───────────────────────────────────────────
+let microbitConnected = false;
+let lastMicrobitData = null;
+let lastMicrobitTimestamp = null;
+
+// ─── Puerto Serial Microbit ────────────────────────────────────────────────
+let serialPort = null;
+let parser = null;
+
+function initSerial() {
+    try {
+        serialPort = new SerialPort({ path: MICROBIT_PORT, baudRate: BAUD_RATE });
+        console.log(`[Hardware] Intentando conectar a la microbit en ${MICROBIT_PORT}...`);
+
+        serialPort.on('open', () => {
+            microbitConnected = true;
+            console.log(`[Hardware] Microbit conectada en ${MICROBIT_PORT}`);
+            io.emit('microbit_status', { connected: true, port: MICROBIT_PORT });
+        });
+
+        serialPort.on('close', () => {
+            microbitConnected = false;
+            console.warn('[Hardware] Microbit desconectada.');
+            io.emit('microbit_status', { connected: false });
+            setTimeout(initSerial, 10000);
+        });
+
+        serialPort.on('error', (err) => {
+            microbitConnected = false;
+            console.error('[Hardware] Error puerto serial:', err.message);
+            io.emit('microbit_status', { connected: false, error: err.message });
+        });
+
+        parser = serialPort.pipe(new ReadlineParser({ delimiter: '\n' }));
+        setupParser(parser);
+    } catch (err) {
+        microbitConnected = false;
+        console.error('[Hardware] No se pudo abrir puerto serial:', err.message);
+        io.emit('microbit_status', { connected: false, error: err.message });
+    }
 }
 
-const parser = serialPort ? serialPort.pipe(new ReadlineParser({ delimiter: '\n' })) : null;
-
-if (parser) {
+function setupParser(parser) {
     parser.on('data', async (data) => {
         const cleanData = data.trim();
-        if (!cleanData.includes('lluvia:')) return; 
+        if (!cleanData.includes('lluvia:')) return;
 
         try {
-            const partes = cleanData.split(',');
+            // Parsear SOLO los campos que envía la Microbit
+            // Formato esperado: "lluvia:XX.X,humedad:XX.X,vaso:XX.X"
+            // También puede incluir humedad2 y humedad3 si la Microbit los envía:
+            // "lluvia:XX,humedad:XX,humedad2:XX,humedad3:XX,vaso:XX"
+            const campos = {};
+            cleanData.split(',').forEach(part => {
+                const [key, val] = part.split(':');
+                if (key && val !== undefined) {
+                    const parsed = parseFloat(val);
+                    if (!isNaN(parsed)) campos[key.trim()] = parsed;
+                }
+            });
+
+            if (campos['lluvia'] === undefined && campos['lluvia_mm'] === undefined) return;
+
+            const lluvia = campos['lluvia'] ?? campos['lluvia_mm'];
+            const humedad1 = campos['humedad'] ?? campos['humedad1'];
+            const humedad2 = campos['humedad2'] ?? null;
+            const humedad3 = campos['humedad3'] ?? null;
+            const nivelVaso = campos['vaso'] ?? campos['nivel_vaso'];
+
+            if (lluvia === undefined || humedad1 === undefined || nivelVaso === undefined) {
+                console.debug('[Microbit] Datos incompletos:', cleanData);
+                return;
+            }
+
+            // Obtener últimos datos de APIs para enriquecer la telemetría
+            let presionAtm = null, vientoVel = null, vientoDir = null, smapMoisture = null;
+            try {
+                const omRes = await axios.get(`${FASTAPI_URL}/openmeteo-latest`, { timeout: 2000 });
+                if (omRes.data?.available && omRes.data?.data) {
+                    const om = omRes.data.data;
+                    if (om.windspeed_10m !== undefined) vientoVel = parseFloat(om.windspeed_10m);
+                    if (om.winddirection_10m !== undefined) vientoDir = parseFloat(om.winddirection_10m);
+                    if (om.soil_moisture_0_1cm !== undefined) smapMoisture = parseFloat(om.soil_moisture_0_1cm);
+                }
+            } catch (_) {}
+
+            // Construir telemetría — solo con datos reales
             const telemetria = {
-                lluvia_mm: parseFloat(partes[0].split(':')[1]),
-                humedad_suelo_1: parseFloat(partes[1].split(':')[1]),
-                humedad_suelo_2: parseFloat(partes[1].split(':')[1]), 
-                humedad_suelo_3: parseFloat(partes[1].split(':')[1]),
-                nivel_vaso: parseFloat(partes[2].split(':')[1]),
-                presion_atm: 1013.25, 
-                viento_vel: 15.0, 
-                viento_dir: 180.0, 
-                smap_moisture: 0.5, 
-                ndwi_index: 0.0
+                lluvia_mm: lluvia,
+                humedad_suelo_1: humedad1,
+                humedad_suelo_2: humedad2 ?? humedad1,
+                humedad_suelo_3: humedad3 ?? humedad1,
+                nivel_vaso: nivelVaso,
             };
 
-            io.emit('telemetria_raw', telemetria);
+            // Agregar datos de APIs si están disponibles
+            if (presionAtm !== null) telemetria.presion_atm = presionAtm;
+            if (vientoVel !== null) telemetria.viento_vel = vientoVel;
+            if (vientoDir !== null) telemetria.viento_dir = vientoDir;
+            if (smapMoisture !== null) telemetria.smap_moisture = smapMoisture;
 
-            const response = await axios.post(`${FASTAPI_URL}/ingest`, telemetria);
+            lastMicrobitData = telemetria;
+            lastMicrobitTimestamp = Date.now();
 
-            if (response.data.status === 'success') {
-                io.emit('ia_prediction', response.data.prediction);
+            io.emit('telemetria_raw', {
+                ...telemetria,
+                _source: 'microbit',
+                _timestamp: lastMicrobitTimestamp
+            });
+
+            try {
+                const response = await axios.post(`${FASTAPI_URL}/ingest`, telemetria, { timeout: 10000 });
+                if (response.data.status === 'success') {
+                    io.emit('ia_prediction', response.data.prediction);
+                }
+            } catch (apiErr) {
+                console.error('[API Ingest Error]:', apiErr.message);
             }
 
         } catch (error) {
-            console.error('[API Error]:', error.message);
+            console.error('[Parse Error]:', error.message, '| Raw:', cleanData);
         }
-    });
-
-    serialPort.on('error', function(err) {
-        console.error('[Hardware Error]: ', err.message);
     });
 }
 
+initSerial();
+
+// ─── Ruta: Estado Microbit ─────────────────────────────────────────────────
+app.get('/api/microbit-status', (req, res) => {
+    const stale = lastMicrobitTimestamp
+        ? (Date.now() - lastMicrobitTimestamp) > 30000
+        : true;
+    res.json({
+        connected: microbitConnected,
+        port: MICROBIT_PORT,
+        last_data: lastMicrobitData,
+        last_timestamp: lastMicrobitTimestamp,
+        data_stale: stale
+    });
+});
+
+// ─── Ruta: Status principal ────────────────────────────────────────────────
 app.get('/api/status', async (req, res) => {
     try {
         const r = await axios.get(`${FASTAPI_URL}/status`, { timeout: 5000 });
@@ -90,14 +184,12 @@ app.get('/api/status', async (req, res) => {
             });
         }
 
-        // Usar probabilidad exacta del Core IA si está disponible
         const exactPct = raw.exact_probability_pct != null
             ? parseFloat(raw.exact_probability_pct)
             : null;
         const finalProb    = exactPct ?? prob;
         const finalRiskLvl = raw.risk_level || riskLevel;
 
-        // Recalcular floodTime si tenemos nivel exacto del Core IA
         let finalFloodTime = floodTime;
         if (raw.risk_level) {
             if (raw.risk_level === 'CRITICO') finalFloodTime = '15 min';
@@ -106,15 +198,28 @@ app.get('/api/status', async (req, res) => {
             else                                   finalFloodTime = 'N/A';
         }
 
+        // Solo incluir datos de sensores si la microbit está conectada y los datos son recientes
+        const microbitRecent = lastMicrobitTimestamp
+            ? (Date.now() - lastMicrobitTimestamp) < 60000
+            : false;
+
+        const senseData = microbitRecent && lastMicrobitData ? {
+            water_level: Math.round(lastMicrobitData.nivel_vaso * 10) / 10,
+            humidity:    Math.round(lastMicrobitData.humedad_suelo_1 * 10) / 10,
+            rain_mm:     Math.round(lastMicrobitData.lluvia_mm * 10) / 10,
+            has_sensor:  true
+        } : {
+            water_level: null,
+            humidity:    null,
+            rain_mm:     null,
+            has_sensor:  false
+        };
+
         res.json({
-            sense: {
-                water_level: Math.round(riskScore * 10) / 10,
-                humidity:    Math.min(100, Math.round(finalProb * 0.85 + 15)),
-                rain:        finalProb > 40
-            },
+            sense: senseData,
             vision: {
-                storm_density:    Math.round(Math.min(100, finalProb * 0.9)),
-                rain_probability: Math.round(finalProb)
+                storm_density:    raw.exact_probability_pct != null ? Math.round(Math.min(100, finalProb * 0.9)) : null,
+                rain_probability: exactPct != null ? Math.round(exactPct) : null
             },
             ai: {
                 risk:                  finalRiskLvl,
@@ -124,6 +229,10 @@ app.get('/api/status', async (req, res) => {
                 brain_trained:         raw.brain_trained || false,
             },
             alerts,
+            microbit: {
+                connected: microbitConnected,
+                data_fresh: microbitRecent
+            },
             _raw: raw
         });
     } catch (err) {
@@ -131,10 +240,20 @@ app.get('/api/status', async (req, res) => {
     }
 });
 
+// ─── Páginas HTML ──────────────────────────────────────────────────────────
 app.get('/datos', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'datos.html'));
 });
 
+app.get('/explicacion', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'explicacion.html'));
+});
+
+app.get('/simulacion', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'simulacion.html'));
+});
+
+// ─── APIs proxy al Core IA ─────────────────────────────────────────────────
 app.get('/api/brain-status', async (req, res) => {
     try {
         const r = await axios.get(`${FASTAPI_URL}/brain-status`, { timeout: 5000 });
@@ -184,6 +303,30 @@ app.get('/api/datos/elevacion', async (req, res) => {
     } catch (err) { res.status(502).json({ elevation_m: null, error: err.message }); }
 });
 
+app.get('/api/datos/elevacion-grid', async (req, res) => {
+    try {
+        const lat = parseFloat(req.query.lat || -34.6037);
+        const lon = parseFloat(req.query.lon || -58.3816);
+        const size = parseInt(req.query.size || 20);
+        const delta = parseFloat(req.query.delta || 0.005);
+        const r = await axios.get(`${FASTAPI_URL}/datos/elevacion-grid`, {
+            params: { lat, lon, size, delta },
+            timeout: 30000
+        });
+        res.json(r.data);
+    } catch (err) {
+        res.status(502).json({ grid: null, error: err.message });
+    }
+});
+
+app.get('/api/datos/historico', async (req, res) => {
+    try {
+        const limit = parseInt(req.query.limit || 100);
+        const r = await axios.get(`${FASTAPI_URL}/datos/historico`, { params: { limit }, timeout: 10000 });
+        res.json(r.data);
+    } catch (err) { res.status(502).json({ data: [], count: 0, error: err.message }); }
+});
+
 app.get('/api/training-logs', async (req, res) => {
     try {
         const since = parseInt(req.query.since) || 0;
@@ -203,9 +346,18 @@ app.get('/api/openmeteo', async (req, res) => {
     }
 });
 
+app.get('/api/satellite-info', async (req, res) => {
+    try {
+        const r = await axios.get(`${FASTAPI_URL}/satellite-info`, { timeout: 8000 });
+        res.json(r.data);
+    } catch (err) {
+        res.status(502).json({ available: false, error: err.message });
+    }
+});
+
 app.post('/api/simular', async (req, res) => {
     try {
-        const response = await axios.post(`${FASTAPI_URL}/simular`, req.body, { timeout: 30000 });
+        const response = await axios.post(`${FASTAPI_URL}/simular`, req.body, { timeout: 60000 });
         res.json(response.data);
     } catch (err) {
         const status = err.response?.status || 502;
@@ -214,26 +366,43 @@ app.post('/api/simular', async (req, res) => {
     }
 });
 
+// ─── Broadcast periódico ───────────────────────────────────────────────────
 setInterval(async () => {
     try {
-        const statusRes = await axios.get(`${FASTAPI_URL}/status`);
-        io.emit('system_status', statusRes.data);
+        const statusRes = await axios.get(`${FASTAPI_URL}/status`, { timeout: 5000 });
+        io.emit('system_status', {
+            ...statusRes.data,
+            microbit_connected: microbitConnected
+        });
     } catch (err) {
-        io.emit('system_error', { message: 'Core Ia Error' });
+        io.emit('system_error', { message: 'Core IA no responde', detail: err.message });
     }
 }, 5000);
 
+// ─── WebSocket ─────────────────────────────────────────────────────────────
 io.on('connection', (socket) => {
-    console.log(`[Web] user. conectado al Dashboard: ${socket.id}`);
+    console.log(`[Web] Usuario conectado al Dashboard: ${socket.id}`);
+
+    // Enviar estado actual de microbit al conectar
+    socket.emit('microbit_status', {
+        connected: microbitConnected,
+        port: MICROBIT_PORT,
+        last_data: lastMicrobitData,
+        data_fresh: lastMicrobitTimestamp
+            ? (Date.now() - lastMicrobitTimestamp) < 60000
+            : false
+    });
+
     socket.on('disconnect', () => {
-        console.log(`[Web] User. desconectado: ${socket.id}`);
+        console.log(`[Web] Usuario desconectado: ${socket.id}`);
     });
 });
 
-server.listen(HTTP_PORT, () => {
+server.listen(HTTP_PORT, '0.0.0.0', () => {
     console.log('=============================================');
-    console.log(` Todos los archivos cargados`);
+    console.log(` SPATI — Sistema de Alerta Temprana`);
     console.log(` Dashboard en http://localhost:${HTTP_PORT}`);
-    console.log(` Core Ia: ${FASTAPI_URL}`);
+    console.log(` Core IA en: ${FASTAPI_URL}`);
+    console.log(` Microbit: ${MICROBIT_PORT}`);
     console.log('=============================================');
 });

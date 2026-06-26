@@ -120,8 +120,14 @@
             <span>⚙️</span> Consola Entrenamiento
         </a>
         <div class="drawer-section">Páginas</div>
-        <a class="drawer-link" href="/datos" target="_blank">
+        <a class="drawer-link" href="/datos">
             <span>📊</span> Datos y Análisis Detallado
+        </a>
+        <a class="drawer-link" href="/explicacion">
+            <span>📖</span> Guía de Datos y Metodología
+        </a>
+        <a class="drawer-link" href="/simulacion">
+            <span>🌊</span> Simulación de Agua en Relieve
         </a>
         <div class="drawer-section">Sistema</div>
         <a class="drawer-link" onclick="exportData('csv'); closeDrawer()">
@@ -738,31 +744,78 @@
 
     // ==================== DASHBOARD ====================
     function updateDashboard(data) {
-        document.getElementById('val-water').textContent = data.sense.water_level.toFixed(1);
-        document.getElementById('bar-water').style.width = `${Math.min(data.sense.water_level, 100)}%`;
-        document.getElementById('val-humidity').textContent = data.sense.humidity.toFixed(1);
-        document.getElementById('bar-humidity').style.width = `${data.sense.humidity}%`;
-        document.getElementById('val-clouds').textContent = data.vision.storm_density;
-        document.getElementById('val-rain-prob').textContent = `Prob. Lluvia: ${data.vision.rain_probability}%`;
+        const sense = data.sense || {};
+        const vision = data.vision || {};
+        const ai = data.ai || {};
+        const hasSensor = sense.has_sensor === true;
 
+        // ── Nivel de Agua (solo con sensor real) ──
+        const waterEl = document.getElementById('val-water');
+        const barWaterEl = document.getElementById('bar-water');
+        if (hasSensor && sense.water_level != null) {
+            waterEl.textContent = parseFloat(sense.water_level).toFixed(1);
+            waterEl.classList.remove('text-slate-500');
+            barWaterEl.style.width = `${Math.min(sense.water_level, 100)}%`;
+        } else {
+            waterEl.textContent = '—';
+            waterEl.classList.add('text-slate-500');
+            barWaterEl.style.width = '0%';
+        }
+
+        // ── Humedad de Suelo (solo con sensor real) ──
+        const humEl = document.getElementById('val-humidity');
+        const barHumEl = document.getElementById('bar-humidity');
+        if (hasSensor && sense.humidity != null) {
+            humEl.textContent = parseFloat(sense.humidity).toFixed(1);
+            humEl.classList.remove('text-slate-500');
+            barHumEl.style.width = `${Math.min(sense.humidity, 100)}%`;
+        } else {
+            humEl.textContent = '—';
+            humEl.classList.add('text-slate-500');
+            barHumEl.style.width = '0%';
+        }
+
+        // ── Datos de visión satelital (si están disponibles) ──
+        const cloudsEl = document.getElementById('val-clouds');
+        const rainProbEl = document.getElementById('val-rain-prob');
+        if (vision.storm_density != null) {
+            cloudsEl.textContent = vision.storm_density;
+        } else {
+            cloudsEl.textContent = '—';
+        }
+        if (vision.rain_probability != null) {
+            rainProbEl.textContent = `Prob. Lluvia: ${vision.rain_probability}%`;
+        } else {
+            rainProbEl.textContent = `Prob. Lluvia: —`;
+        }
+
+        // ── Riesgo IA ──
         const riskEl = document.getElementById('val-risk');
-        riskEl.textContent = data.ai.risk;
         riskEl.className = 'text-4xl font-black ';
         let mapColor = '#22c55e';
-        if(data.ai.risk === 'BAJO')   { riskEl.classList.add('risk-low'); mapColor = '#22c55e'; }
-        if(data.ai.risk === 'MEDIO')  { riskEl.classList.add('risk-med'); mapColor = '#eab308'; }
-        if(data.ai.risk === 'ALTO')   { riskEl.classList.add('risk-high'); mapColor = '#f97316'; }
-        if(data.ai.risk === 'CRITICO'){ riskEl.classList.add('risk-crit'); mapColor = '#ef4444'; }
-        document.getElementById('val-flood-time').textContent = data.ai.estimated_flood_time;
+        if (ai.risk) {
+            riskEl.textContent = ai.risk;
+            if (ai.risk === 'BAJO')    { riskEl.classList.add('risk-low'); mapColor = '#22c55e'; }
+            if (ai.risk === 'MEDIO')   { riskEl.classList.add('risk-med'); mapColor = '#eab308'; }
+            if (ai.risk === 'ALTO')    { riskEl.classList.add('risk-high'); mapColor = '#f97316'; }
+            if (ai.risk === 'CRITICO') { riskEl.classList.add('risk-crit'); mapColor = '#ef4444'; }
+        } else {
+            riskEl.textContent = 'N/D';
+            riskEl.classList.add('text-slate-500');
+        }
+        document.getElementById('val-flood-time').textContent = ai.estimated_flood_time || 'N/A';
 
-        riskCircle.setStyle({ color: mapColor, fillColor: mapColor });
-        riskCircle.setRadius(2000 + (data.ai.probability * 20));
+        if (riskCircle) {
+            riskCircle.setStyle({ color: mapColor, fillColor: mapColor });
+            riskCircle.setRadius(2000 + ((ai.probability || 0) * 20));
+        }
 
+        // ── Historial de gráfico (solo datos reales) ──
         const now = new Date().toLocaleTimeString('es-AR');
         dataHistory.labels.push(now);
-        dataHistory.water.push(data.sense.water_level);
-        dataHistory.humidity.push(data.sense.humidity);
-        dataHistory.risk.push(data.ai.probability);
+        dataHistory.water.push(hasSensor && sense.water_level != null ? sense.water_level : null);
+        dataHistory.humidity.push(hasSensor && sense.humidity != null ? sense.humidity : null);
+        dataHistory.risk.push(ai.probability != null ? ai.probability : null);
         if (dataHistory.labels.length > 30) {
             dataHistory.labels.shift(); dataHistory.water.shift();
             dataHistory.humidity.shift(); dataHistory.risk.shift();
@@ -771,8 +824,24 @@
 
         updateAlerts(data.alerts || []);
 
-        // Actualizar OpenMeteo si hay datos crudos en la respuesta
+        // Actualizar estado de la Microbit en el panel
+        updateMicrobitStatus(data.microbit || {});
+
+        // Actualizar OpenMeteo si hay datos
         if (data._openmeteo) updateOpenMeteoPanel(data._openmeteo);
+    }
+
+    function updateMicrobitStatus(mbData) {
+        const dot  = document.getElementById('microbit-dot');
+        const text = document.getElementById('microbit-status');
+        if (!dot || !text) return;
+        if (mbData.connected) {
+            dot.style.cssText = 'background:#22c55e;box-shadow:0 0 8px #22c55e;height:12px;width:12px;border-radius:50%;display:inline-block;';
+            text.textContent = 'Conectada';
+        } else {
+            dot.style.cssText = 'background:#ef4444;box-shadow:0 0 8px #ef4444;height:12px;width:12px;border-radius:50%;display:inline-block;';
+            text.textContent = 'Sin sensor';
+        }
     }
 
     function updateAlerts(alerts) {
@@ -861,11 +930,20 @@
                 updateDashboard(data);
                 document.getElementById('global-status-text').textContent = "SISTEMA EN LÍNEA";
                 document.getElementById('global-status-dot').className = "status-indicator status-online";
-            } else { throw new Error("Network response was not ok"); }
+            } else { throw new Error(`HTTP ${response.status}`); }
         } catch (error) {
-            updateDashboard(generateSimulatedData());
-            document.getElementById('global-status-text').textContent = "MODO OFFLINE (Datos Locales)";
-            document.getElementById('global-status-dot').className = "status-indicator bg-yellow-500 shadow-[0_0_8px_#eab308]";
+            // No mostrar datos falsos cuando hay error — mostrar estado de error real
+            document.getElementById('global-status-text').textContent = "CORE IA NO DISPONIBLE";
+            document.getElementById('global-status-dot').className = "status-indicator bg-red-500 shadow-[0_0_8px_#ef4444]";
+            // Mostrar "—" en todos los valores
+            const nullData = {
+                sense: { has_sensor: false, water_level: null, humidity: null },
+                vision: { storm_density: null, rain_probability: null },
+                ai: { risk: null, probability: null, estimated_flood_time: null, brain_trained: false },
+                alerts: [],
+                microbit: { connected: false }
+            };
+            updateDashboard(nullData);
         }
     }
 

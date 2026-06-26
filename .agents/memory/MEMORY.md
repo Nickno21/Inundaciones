@@ -1,0 +1,2 @@
+- [SPATI Architecture](spati-architecture.md) — Node.js (port 5000 webview) proxies to Python FastAPI Core IA (port 8000); Microbit serial; no fake data policy
+- [SPATI No-Fake-Data Policy](spati-no-fake-data.md) — sensor values show "—" when Microbit not connected; dashboard fetches /api/status; never calls generateSimulatedData on error

@@ -1,13 +1,53 @@
 version: '3.9'
 
 services:
+
+  # ─── Base de Datos PostgreSQL ───────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: spati
+      POSTGRES_PASSWORD: spati_secure_2024
+      POSTGRES_DB: spati_flood
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spati -d spati_flood"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+    networks:
+      - omni_net
+
+  # ─── Redis (caché en tiempo real) ──────────────────────────────────────
   redis_engine:
     image: redis:7-alpine
-    command: redis-server --appendonly yes --maxmemory 4gb --maxmemory-policy allkeys-lru --io-threads 4
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 4gb
+      --maxmemory-policy allkeys-lru
+      --io-threads 4
+      --save 300 1
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     deploy:
       resources:
         limits:
@@ -16,24 +56,38 @@ services:
     networks:
       - omni_net
 
+  # ─── Core IA — Motor de Predicción ──────────────────────────────────────
   python_ai_core:
     build:
       context: .
       dockerfile: Dockerfile.ai
+    restart: unless-stopped
     environment:
       - REDIS_URL=redis://redis_engine:6379/0
-      - DB_URL=sqlite+aiosqlite:///./data/core_ia_massive.db
+      # PostgreSQL como base de datos principal
+      - DB_URL=postgresql+asyncpg://spati:spati_secure_2024@postgres:5432/spati_flood
+      # SQLite como fallback local
+      - SQLITE_FALLBACK_URL=sqlite+aiosqlite:///./data/core_ia_massive.db
       - OMP_NUM_THREADS=16
       - TF_XLA_FLAGS=--tf_xla_auto_jit=2
       - CUDA_VISIBLE_DEVICES=all
+      - MAX_STORAGE_GB=10
+      - LOG_LEVEL=INFO
     ports:
       - "8000:8000"
     depends_on:
-      - redis_engine
+      postgres:
+        condition: service_healthy
+      redis_engine:
+        condition: service_healthy
     volumes:
       - ./data:/app/data
+      - ai_logs:/app/logs
     deploy:
       resources:
+        limits:
+          cpus: '8.0'
+          memory: 16G
         reservations:
           devices:
             - driver: nvidia
@@ -41,30 +95,44 @@ services:
               capabilities: [gpu]
     networks:
       - omni_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
 
+  # ─── Manejador de APIs Físicas / Satélites ──────────────────────────────
   python_physics_api:
     build:
       context: .
       dockerfile: Dockerfile.physics
+    restart: unless-stopped
     environment:
       - REDIS_URL=redis://redis_engine:6379/0
       - DB_PATH=/app/data/historico.db
-      - WINDY_API_KEY=${WINDY_API_KEY}
+      - WINDY_API_KEY=${WINDY_API_KEY:-}
+      - LATITUDE=${LATITUDE:--34.6037}
+      - LONGITUDE=${LONGITUDE:--58.3816}
     depends_on:
-      - redis_engine
+      redis_engine:
+        condition: service_healthy
     volumes:
       - ./data:/app/data
     networks:
       - omni_net
 
+  # ─── Servidor Web Node.js + Microbit Bridge ──────────────────────────────
   node_bridge_frontend:
-    image: node:20-alpine
-    working_dir: /app
-    command: sh -c "npm install express socket.io serialport axios dotenv && node server.js"
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+    restart: unless-stopped
     environment:
       - PORT=3000
       - FASTAPI_URL=http://python_ai_core:8000
-      - MICROBIT_PORT=/dev/ttyACM0
+      - MICROBIT_PORT=${MICROBIT_PORT:-/dev/ttyACM0}
+      - NODE_ENV=production
     ports:
       - "3000:3000"
     volumes:
@@ -72,12 +140,32 @@ services:
     devices:
       - "/dev/ttyACM0:/dev/ttyACM0"
     depends_on:
-      - python_ai_core
+      python_ai_core:
+        condition: service_healthy
     networks:
       - omni_net
 
+  # ─── pgAdmin (interfaz web para PostgreSQL) ──────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@spati.ar
+      PGADMIN_DEFAULT_PASSWORD: spati_admin_2024
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - omni_net
+    profiles:
+      - tools
+
 volumes:
+  postgres_data:
   redis_data:
+  ai_logs:
 
 networks:
   omni_net:

@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPATI — Simulación de Agua en Relieve</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+    * { box-sizing: border-box; }
+    body { background:#060d1a; color:#e2e8f0; font-family:'Segoe UI',system-ui,sans-serif; margin:0; overflow-x:hidden; }
+    .glass { background:rgba(10,20,40,0.9); backdrop-filter:blur(12px); border:1px solid #1e3a5f; }
+    .card  { background:#0b1e35; border:1px solid #1e3a5f; border-radius:10px; padding:16px; }
+    #canvas-container { position:relative; width:100%; background:#000; }
+    #three-canvas { display:block; width:100%; }
+    .badge { font-size:10px; font-weight:700; letter-spacing:.08em; padding:2px 8px; border-radius:20px; }
+    .badge-blue   { background:rgba(59,130,246,.2); color:#60a5fa; border:1px solid rgba(59,130,246,.4); }
+    .badge-green  { background:rgba(34,197,94,.2);  color:#22c55e; border:1px solid rgba(34,197,94,.4); }
+    .badge-yellow { background:rgba(234,179,8,.2);  color:#eab308; border:1px solid rgba(234,179,8,.4); }
+    .badge-red    { background:rgba(239,68,68,.2);  color:#ef4444; border:1px solid rgba(239,68,68,.4); }
+    .btn { padding:8px 18px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; border:none; transition:all .2s; letter-spacing:.05em; text-transform:uppercase; }
+    .btn-blue  { background:#1d4ed8; color:#fff; }
+    .btn-blue:hover  { background:#2563eb; }
+    .btn-green { background:#15803d; color:#fff; }
+    .btn-green:hover { background:#16a34a; }
+    .btn-red   { background:#991b1b; color:#fff; }
+    .btn-red:hover   { background:#dc2626; }
+    .btn-gray  { background:#1e293b; color:#94a3b8; border:1px solid #334155; }
+    .btn-gray:hover  { background:#334155; }
+    .btn:disabled { opacity:.4; cursor:not-allowed; }
+    input[type=range] { -webkit-appearance:none; width:100%; height:4px; background:#1e3a5f; border-radius:2px; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:#3b82f6; cursor:pointer; }
+    .stat-row { display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px solid rgba(30,58,95,.4); font-size:12px; }
+    .stat-row:last-child { border-bottom:none; }
+    .stat-key { color:#64748b; }
+    .stat-val { color:#60a5fa; font-weight:700; font-family:monospace; }
+    .legend-item { display:flex; align-items:center; gap:6px; font-size:10px; }
+    .legend-color { width:16px; height:10px; border-radius:2px; }
+    #load-progress { background:#1e3a5f; border-radius:4px; height:4px; overflow:hidden; }
+    #load-bar { height:100%; background:linear-gradient(90deg, #3b82f6, #06b6d4); transition:width .3s; border-radius:4px; }
+    .section-title { font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; color:#64748b; margin-bottom:12px; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:translateY(0)} }
+    .fade-in { animation:fadeIn .3s ease; }
+</style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+<!-- NAV -->
+<nav class="glass sticky top-0 z-50 shadow-lg">
+<div class="max-w-7xl mx-auto px-6 py-3 flex justify-between items-center">
+    <div class="flex items-center gap-4">
+        <a href="/" class="text-slate-400 hover:text-white text-sm font-semibold transition">← Panel</a>
+        <span class="text-slate-700">|</span>
+        <span class="text-lg font-black text-blue-400">SPATI</span>
+        <span class="text-xs text-slate-500 hidden md:block">Simulación Física de Inundación en Relieve Real</span>
+    </div>
+    <div class="flex items-center gap-3">
+        <a href="/explicacion" class="text-xs text-slate-400 hover:text-blue-400 transition font-semibold">Metodología</a>
+        <span class="badge badge-blue" id="sim-state-badge">● LISTO</span>
+    </div>
+</div>
+</nav>
+
+<main class="flex-1 max-w-7xl mx-auto w-full px-4 py-4 flex flex-col gap-4">
+
+<!-- HEADER ROW -->
+<div class="flex flex-col md:flex-row gap-4">
+
+    <!-- PANEL IZQUIERDO: Controles -->
+    <div class="w-full md:w-72 flex-shrink-0 space-y-4">
+
+        <!-- UBICACIÓN -->
+        <div class="card">
+            <div class="section-title">Zona de Análisis</div>
+            <div class="space-y-3">
+                <div>
+                    <label class="text-xs text-slate-400 block mb-1">Latitud</label>
+                    <input type="number" id="inp-lat" value="-34.6037" step="0.001"
+                        class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm text-blue-300 font-mono">
+                </div>
+                <div>
+                    <label class="text-xs text-slate-400 block mb-1">Longitud</label>
+                    <input type="number" id="inp-lon" value="-58.3816" step="0.001"
+                        class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm text-blue-300 font-mono">
+                </div>
+                <div>
+                    <label class="text-xs text-slate-400 block mb-1">Resolución de malla</label>
+                    <select id="inp-grid" class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm text-blue-300">
+                        <option value="20">20×20 (rápido)</option>
+                        <option value="30" selected>30×30 (estándar)</option>
+                        <option value="40">40×40 (detallado)</option>
+                    </select>
+                </div>
+                <button class="btn btn-blue w-full" id="btn-load-terrain" onclick="loadTerrain()">
+                    ⛰️ Cargar Terreno Real
+                </button>
+                <div id="load-progress" class="hidden">
+                    <div id="load-bar" style="width:0%"></div>
+                </div>
+                <div id="load-status" class="text-xs text-slate-500 text-center hidden"></div>
+            </div>
+        </div>
+
+        <!-- PARÁMETROS DE LLUVIA -->
+        <div class="card">
+            <div class="section-title">Parámetros de Lluvia</div>
+            <div class="space-y-4">
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-slate-400">Intensidad</span>
+                        <span class="text-blue-300 font-mono" id="lbl-rain">15 mm/h</span>
+                    </div>
+                    <input type="range" id="rain-intensity" min="1" max="200" value="15"
+                        oninput="document.getElementById('lbl-rain').textContent = this.value + ' mm/h'">
+                    <div class="flex justify-between text-[10px] text-slate-600 mt-1">
+                        <span>Llovizna</span><span>Tormenta extrema</span>
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-slate-400">Humedad inicial suelo</span>
+                        <span class="text-blue-300 font-mono" id="lbl-moist">40%</span>
+                    </div>
+                    <input type="range" id="soil-moisture" min="0" max="100" value="40"
+                        oninput="document.getElementById('lbl-moist').textContent = this.value + '%'">
+                </div>
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-slate-400">Velocidad simulación</span>
+                        <span class="text-blue-300 font-mono" id="lbl-speed">4×</span>
+                    </div>
+                    <input type="range" id="sim-speed" min="1" max="20" value="4"
+                        oninput="document.getElementById('lbl-speed').textContent = this.value + '×'">
+                </div>
+                <div class="flex gap-2">
+                    <button class="btn btn-green flex-1" id="btn-start" onclick="startSimulation()" disabled>
+                        ▶ Iniciar
+                    </button>
+                    <button class="btn btn-gray flex-1" id="btn-pause" onclick="togglePause()" disabled>
+                        ⏸
+                    </button>
+                    <button class="btn btn-red" id="btn-reset" onclick="resetSimulation()" disabled>
+                        ↺
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- DATOS REALES -->
+        <div class="card">
+            <div class="section-title">Datos Reales Actuales</div>
+            <div id="real-data-panel">
+                <div class="text-xs text-slate-500 italic">Cargando datos del sistema...</div>
+            </div>
+            <button class="btn btn-gray w-full mt-3 text-[10px]" onclick="loadRealDataToSim()">
+                📡 Usar datos del sensor
+            </button>
+        </div>
+
+    </div>
+
+    <!-- CANVAS 3D -->
+    <div class="flex-1 flex flex-col gap-4">
+        <div class="card flex-1" style="min-height:420px; position:relative; padding:0; overflow:hidden;">
+            <div id="canvas-container" style="height:100%; min-height:420px;">
+                <canvas id="three-canvas"></canvas>
+                <div id="sim-overlay" style="position:absolute;top:0;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;background:rgba(6,13,26,0.85);">
+                    <div class="text-center">
+                        <div class="text-4xl mb-4">⛰️</div>
+                        <div class="text-lg font-bold text-blue-300 mb-2">Simulación de Agua en Terreno Real</div>
+                        <div class="text-sm text-slate-400 mb-4">Datos de elevación: SRTM 30m (Open-Elevation)</div>
+                        <div class="text-xs text-slate-500">Configura la zona y presiona "Cargar Terreno Real"</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CONTROLES 3D -->
+            <div style="position:absolute; bottom:12px; left:12px; right:12px; display:flex; justify-content:space-between; align-items:flex-end; pointer-events:none;">
+                <div class="flex gap-2" style="pointer-events:auto;">
+                    <button class="btn btn-gray text-[10px] py-1 px-2" onclick="resetCamera()">🎥 Reset Cámara</button>
+                    <button class="btn btn-gray text-[10px] py-1 px-2" onclick="toggleView()">🔄 Vista</button>
+                </div>
+                <div class="flex gap-2" style="pointer-events:auto;">
+                    <div class="legend-item"><div class="legend-color" style="background:#2d5a27"></div><span class="text-slate-400">Terreno</span></div>
+                    <div class="legend-item"><div class="legend-color" style="background:#1e40af"></div><span class="text-slate-400">Agua baja</span></div>
+                    <div class="legend-item"><div class="legend-color" style="background:#dc2626"></div><span class="text-slate-400">Agua alta</span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ESTADÍSTICAS -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div class="card text-center py-3">
+                <div class="text-[10px] text-slate-500 mb-1">TIEMPO SIMULADO</div>
+                <div class="text-xl font-black text-blue-400" id="stat-time">0:00</div>
+            </div>
+            <div class="card text-center py-3">
+                <div class="text-[10px] text-slate-500 mb-1">PROFUNDIDAD MÁX</div>
+                <div class="text-xl font-black text-red-400" id="stat-depth">0.0 m</div>
+            </div>
+            <div class="card text-center py-3">
+                <div class="text-[10px] text-slate-500 mb-1">ÁREA INUNDADA</div>
+                <div class="text-xl font-black text-orange-400" id="stat-area">0.0 km²</div>
+            </div>
+            <div class="card text-center py-3">
+                <div class="text-[10px] text-slate-500 mb-1">VOLUMEN TOTAL</div>
+                <div class="text-xl font-black text-yellow-400" id="stat-vol">0 m³</div>
+            </div>
+        </div>
+
+        <!-- GRÁFICO TIEMPO vs INUNDACIÓN -->
+        <div class="card" style="height:160px; padding:12px;">
+            <div class="section-title mb-2">Evolución del Área Inundada</div>
+            <canvas id="flood-chart" style="height:110px;"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- PANEL INFERIOR: Información del terreno -->
+<div class="card">
+    <div class="section-title">Datos del Terreno Cargado — Fuente: Open-Elevation / SRTM</div>
+    <div class="grid grid-cols-2 md:grid-cols-6 gap-3" id="terrain-stats">
+        <div class="text-center">
+            <div class="text-[10px] text-slate-500">Elevación mín</div>
+            <div class="font-bold text-blue-300" id="t-elev-min">—</div>
+        </div>
+        <div class="text-center">
+            <div class="text-[10px] text-slate-500">Elevación máx</div>
+            <div class="font-bold text-blue-300" id="t-elev-max">—</div>
+        </div>
+        <div class="text-center">
+            <div class="text-[10px] text-slate-500">Elevación media</div>
+            <div class="font-bold text-blue-300" id="t-elev-avg">—</div>
+        </div>
+        <div class="text-center">
+            <div class="text-[10px] text-slate-500">Rango vertical</div>
+            <div class="font-bold text-yellow-300" id="t-elev-range">—</div>
+        </div>
+        <div class="text-center">
+            <div class="text-[10px] text-slate-500">Celdas activas</div>
+            <div class="font-bold text-green-300" id="t-cells">—</div>
+        </div>
+        <div class="text-center">
+            <div class="text-[10px] text-slate-500">Área cubierta</div>
+            <div class="font-bold text-purple-300" id="t-area">—</div>
+        </div>
+    </div>
+    <div class="mt-3 p-3 bg-slate-900/50 rounded text-xs text-slate-500 flex items-start gap-2">
+        <span>ℹ️</span>
+        <span>Los datos de elevación son reales, obtenidos de la misión SRTM (Shuttle Radar Topography Mission) de la NASA a través de la API Open-Elevation.
+        La simulación de flujo de agua usa ecuaciones de aguas someras simplificadas (SWE) con pasos de tiempo de 1 segundo.
+        El modelo de infiltración usa el método Green-Ampt con parámetros hidrológicos reales.</span>
+    </div>
+</div>
+
+</main>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+//  THREE.JS — MOTOR DE RENDERIZADO 3D
+// ═══════════════════════════════════════════════════════════════════════════
+
+let scene, camera, renderer, controls;
+let terrainMesh, waterMesh, terrainGeom, waterGeom;
+let isTerrainLoaded = false;
+let simRunning = false;
+let simPaused = false;
+let animFrameId = null;
+let viewMode = 'perspective';
+
+// Datos de simulación
+let GRID_W = 30, GRID_H = 30;
+let elevData = null;   // Float32Array: elevación real (m)
+let waterData = null;  // Float32Array: profundidad de agua (m)
+let cellSizeM = 100;   // tamaño de celda en metros
+
+// Tiempo
+let simTimeSec = 0;
+let lastRealTime = 0;
+
+// Historial para gráfico
+let chartLabels = [], chartArea = [];
+let floodChart = null;
+
+// Stats
+let rainfallRateMMH = 15;
+let soilMoistPct = 40;
+
+function initThree() {
+    const container = document.getElementById('canvas-container');
+    const W = container.clientWidth;
+    const H = container.clientHeight || 420;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x040c1a);
+    scene.fog = new THREE.FogExp2(0x040c1a, 0.008);
+
+    camera = new THREE.PerspectiveCamera(55, W / H, 0.1, 10000);
+    camera.position.set(0, 60, 80);
+
+    renderer = new THREE.WebGLRenderer({
+        canvas: document.getElementById('three-canvas'),
+        antialias: true
+    });
+    renderer.setSize(W, H);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.minDistance = 20;
+    controls.maxDistance = 500;
+    controls.maxPolarAngle = Math.PI / 2.1;
+
+    // Iluminación
+    const ambLight = new THREE.AmbientLight(0x3a5070, 0.8);
+    scene.add(ambLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    sunLight.position.set(50, 100, 50);
+    sunLight.castShadow = true;
+    scene.add(sunLight);
+
+    const skyLight = new THREE.HemisphereLight(0x203050, 0x080808, 0.5);
+    scene.add(skyLight);
+
+    // Grilla de referencia
+    const gridHelper = new THREE.GridHelper(200, 20, 0x1e3a5f, 0x0f2030);
+    scene.add(gridHelper);
+
+    window.addEventListener('resize', onResize);
+    renderLoop();
+}
+
+function onResize() {
+    const container = document.getElementById('canvas-container');
+    const W = container.clientWidth;
+    const H = container.clientHeight || 420;
+    camera.aspect = W / H;
+    camera.updateProjectionMatrix();
+    renderer.setSize(W, H);
+}
+
+function renderLoop() {
+    animFrameId = requestAnimationFrame(renderLoop);
+    controls.update();
+    if (simRunning && !simPaused) simulateStep();
+    updateWaterMesh();
+    renderer.render(scene, camera);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CARGA DE TERRENO REAL — Open-Elevation API
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function loadTerrain() {
+    const lat  = parseFloat(document.getElementById('inp-lat').value);
+    const lon  = parseFloat(document.getElementById('inp-lon').value);
+    const size = parseInt(document.getElementById('inp-grid').value);
+
+    if (isNaN(lat) || isNaN(lon)) {
+        alert('Ingresa coordenadas válidas'); return;
+    }
+
+    GRID_W = size;
+    GRID_H = size;
+
+    setUILoading(true);
+    updateBadge('CARGANDO TERRENO', 'yellow');
+
+    // Construir la malla de puntos para Open-Elevation
+    const delta = 0.004; // ~440m por celda
+    cellSizeM = delta * 111000; // aprox metros por grado
+
+    const locations = [];
+    for (let row = 0; row < GRID_H; row++) {
+        for (let col = 0; col < GRID_W; col++) {
+            locations.push({
+                latitude:  lat + (row - GRID_H / 2) * delta,
+                longitude: lon + (col - GRID_W / 2) * delta
+            });
+        }
+    }
+
+    setProgress(10, `Solicitando ${locations.length} puntos de elevación...`);
+
+    let elevArray = null;
+
+    // 1. Intentar via backend (caché)
+    try {
+        const backendRes = await fetch(`/api/datos/elevacion-grid?lat=${lat}&lon=${lon}&size=${size}&delta=${delta}`, {
+            signal: AbortSignal.timeout(25000)
+        });
+        if (backendRes.ok) {
+            const bd = await backendRes.json();
+            if (bd.grid && bd.grid.length === GRID_W * GRID_H) {
+                elevArray = bd.grid;
+                setProgress(60, 'Datos del backend recibidos...');
+            }
+        }
+    } catch(e) {
+        console.warn('Backend elevation grid no disponible, llamando Open-Elevation directamente...');
+    }
+
+    // 2. Llamar Open-Elevation directamente
+    if (!elevArray) {
+        try {
+            setProgress(20, 'Consultando Open-Elevation (SRTM)...');
+            const resp = await fetch('https://api.open-elevation.com/api/v1/lookup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ locations }),
+                signal: AbortSignal.timeout(30000)
+            });
+
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+
+            if (!data.results || data.results.length !== locations.length) {
+                throw new Error('Respuesta incompleta de Open-Elevation');
+            }
+
+            elevArray = data.results.map(r => r.elevation);
+            setProgress(80, 'Datos SRTM recibidos. Construyendo terreno 3D...');
+        } catch(e) {
+            console.error('Open-Elevation falló:', e.message);
+            // Último fallback: usar elevación plana con ruido mínimo para indicar el problema
+            alert(`No se pudo obtener datos de elevación real:\n${e.message}\n\nVerifica tu conexión a internet.`);
+            setUILoading(false);
+            updateBadge('ERROR', 'red');
+            return;
+        }
+    }
+
+    setProgress(90, 'Generando malla 3D...');
+    buildTerrainMesh(elevArray);
+    setProgress(100, 'Terreno cargado con éxito');
+
+    // Mostrar estadísticas del terreno
+    const minE = Math.min(...elevArray).toFixed(1);
+    const maxE = Math.max(...elevArray).toFixed(1);
+    const avgE = (elevArray.reduce((a,b) => a+b, 0) / elevArray.length).toFixed(1);
+    document.getElementById('t-elev-min').textContent = minE + ' m';
+    document.getElementById('t-elev-max').textContent = maxE + ' m';
+    document.getElementById('t-elev-avg').textContent = avgE + ' m';
+    document.getElementById('t-elev-range').textContent = (maxE - minE).toFixed(1) + ' m';
+    document.getElementById('t-cells').textContent = (GRID_W * GRID_H).toLocaleString();
+    const areaSqKm = ((GRID_W * GRID_H * cellSizeM * cellSizeM) / 1e6).toFixed(2);
+    document.getElementById('t-area').textContent = areaSqKm + ' km²';
+
+    document.getElementById('sim-overlay').style.display = 'none';
+    isTerrainLoaded = true;
+
+    document.getElementById('btn-start').disabled = false;
+    document.getElementById('btn-reset').disabled = false;
+
+    setUILoading(false);
+    updateBadge('TERRENO LISTO', 'green');
+    setTimeout(() => setProgress(0, ''), 1500);
+}
+
+function buildTerrainMesh(elevArray) {
+    // Limpiar meshes anteriores
+    if (terrainMesh) scene.remove(terrainMesh);
+    if (waterMesh)   scene.remove(waterMesh);
+
+    const SCALE_XZ = 5;
+    const SCALE_Y  = 0.8;
+    const W = GRID_W, H = GRID_H;
+
+    const minE = Math.min(...elevArray);
+
+    // Normalizar elevación relativa
+    const normElev = elevArray.map(e => (e - minE) * SCALE_Y);
+    elevData = new Float32Array(normElev);
+    waterData = new Float32Array(W * H).fill(0);
+
+    // Geometría del terreno
+    terrainGeom = new THREE.PlaneGeometry(W * SCALE_XZ, H * SCALE_XZ, W - 1, H - 1);
+    terrainGeom.rotateX(-Math.PI / 2);
+
+    const positions = terrainGeom.attributes.position.array;
+    for (let i = 0; i < W * H; i++) {
+        positions[i * 3 + 1] = elevData[i];
+    }
+    terrainGeom.computeVertexNormals();
+
+    // Colores del terreno (basados en elevación)
+    const colors = new Float32Array(W * H * 3);
+    for (let i = 0; i < W * H; i++) {
+        const t = normElev[i] / Math.max(...normElev);
+        const c = terrainColor(t);
+        colors[i * 3]     = c[0];
+        colors[i * 3 + 1] = c[1];
+        colors[i * 3 + 2] = c[2];
+    }
+    terrainGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const terrainMat = new THREE.MeshPhongMaterial({
+        vertexColors: true, shininess: 10, specular: 0x112233
+    });
+    terrainMesh = new THREE.Mesh(terrainGeom, terrainMat);
+    terrainMesh.receiveShadow = true;
+    scene.add(terrainMesh);
+
+    // Geometría del agua (plana, sobre el terreno)
+    waterGeom = new THREE.PlaneGeometry(W * SCALE_XZ, H * SCALE_XZ, W - 1, H - 1);
+    waterGeom.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshPhongMaterial({
+        color: 0x1a56db, transparent: true, opacity: 0.75,
+        shininess: 80, specular: 0x6699ff,
+        side: THREE.DoubleSide
+    });
+    waterMesh = new THREE.Mesh(waterGeom, waterMat);
+    waterMesh.position.y = 0.05;
+    scene.add(waterMesh);
+
+    resetCamera();
+}
+
+function terrainColor(t) {
+    // Verde profundo → verde → amarillo-verde → amarillo → marrón → blanco
+    if (t < 0.2) return [0.10 + t*0.3, 0.30 + t*0.4, 0.12];
+    if (t < 0.5) return [0.18, 0.45, 0.18];
+    if (t < 0.7) return [0.50, 0.45, 0.20];
+    if (t < 0.85) return [0.45, 0.30, 0.18];
+    return [0.70 + t*0.3, 0.70 + t*0.3, 0.70 + t*0.3];
+}
+
+function updateWaterMesh() {
+    if (!waterMesh || !waterData || !elevData) return;
+
+    const positions = waterGeom.attributes.position.array;
+    const W = GRID_W, H = GRID_H;
+
+    for (let i = 0; i < W * H; i++) {
+        const wh = waterData[i];
+        positions[i * 3 + 1] = wh > 0.001
+            ? elevData[i] + wh + 0.05
+            : -999; // ocultar celdas secas
+    }
+    waterGeom.attributes.position.needsUpdate = true;
+    waterGeom.computeVertexNormals();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SIMULACIÓN DE FLUJO DE AGUA
+// ═══════════════════════════════════════════════════════════════════════════
+
+const DT = 1.0;     // paso de tiempo (segundos)
+const G  = 9.81;    // gravedad
+
+function simulateStep() {
+    if (!elevData || !waterData) return;
+
+    const W  = GRID_W, H = GRID_H;
+    const speed = parseInt(document.getElementById('sim-speed').value);
+    const rainMM_h = parseInt(document.getElementById('rain-intensity').value);
+
+    // Ejecutar múltiples pasos según velocidad
+    for (let step = 0; step < speed; step++) {
+        simTimeSec += DT;
+
+        // Lluvia = mm/h → m/s → m por paso
+        const rainPerStep = (rainMM_h / 1000 / 3600) * DT;
+
+        // Infiltración Green-Ampt simplificada
+        const moist = parseInt(document.getElementById('soil-moisture').value) / 100;
+        const Ks = 1.25 / 1000 / 3600; // m/s
+        const psi = 0.0167; // m
+        const dtheta = Math.max(0, 0.45 - moist * 0.45);
+
+        const newWater = new Float32Array(waterData);
+
+        // Agregar lluvia menos infiltración
+        for (let i = 0; i < W * H; i++) {
+            const F = Math.max(waterData[i], 1e-6);
+            const fRate = Ks * (1 + (psi * dtheta) / F);
+            const effectiveRain = Math.max(0, rainPerStep - fRate * DT);
+            newWater[i] += effectiveRain;
+        }
+
+        // Flujo de agua (aguas someras simplificadas)
+        const flowArr = new Float32Array(W * H * 4); // N, S, W, E
+
+        for (let y = 1; y < H - 1; y++) {
+            for (let x = 1; x < W - 1; x++) {
+                const i = y * W + x;
+                if (newWater[i] < 0.0001) continue;
+
+                const surface_i = elevData[i] + newWater[i];
+                const nbrs = [
+                    (y-1)*W+x, (y+1)*W+x, y*W+(x-1), y*W+(x+1)
+                ];
+
+                let totalOut = 0;
+                for (let n = 0; n < 4; n++) {
+                    const ni = nbrs[n];
+                    const surface_n = elevData[ni] + newWater[ni];
+                    if (surface_i > surface_n) {
+                        const diff = surface_i - surface_n;
+                        const flow = Math.min(newWater[i] * 0.25, diff * 0.4);
+                        flowArr[i * 4 + n] = flow;
+                        totalOut += flow;
+                    }
+                }
+
+                // Evitar flujo mayor al agua disponible
+                if (totalOut > newWater[i]) {
+                    const scale = newWater[i] / totalOut;
+                    for (let n = 0; n < 4; n++) flowArr[i * 4 + n] *= scale;
+                }
+            }
+        }
+
+        // Aplicar flujos
+        for (let y = 1; y < H - 1; y++) {
+            for (let x = 1; x < W - 1; x++) {
+                const i = y * W + x;
+                const nbrs = [(y-1)*W+x, (y+1)*W+x, y*W+(x-1), y*W+(x+1)];
+                for (let n = 0; n < 4; n++) {
+                    const flow = flowArr[i * 4 + n];
+                    if (flow > 0) {
+                        newWater[i] -= flow;
+                        newWater[nbrs[n]] += flow;
+                    }
+                }
+                newWater[i] = Math.max(0, newWater[i]);
+            }
+        }
+
+        // Evaporación / pérdidas mínimas
+        for (let i = 0; i < W * H; i++) {
+            newWater[i] *= 0.9995;
+        }
+
+        waterData = newWater;
+    }
+
+    // Actualizar estadísticas (no en cada step para performance)
+    updateStats();
+}
+
+function updateStats() {
+    if (!waterData) return;
+    let maxD = 0, floodedCells = 0, totalVol = 0;
+    const minThreshold = 0.001;
+    for (let i = 0; i < GRID_W * GRID_H; i++) {
+        const d = waterData[i];
+        if (d > minThreshold) {
+            floodedCells++;
+            if (d > maxD) maxD = d;
+            totalVol += d * cellSizeM * cellSizeM;
+        }
+    }
+
+    const mins = Math.floor(simTimeSec / 60);
+    const secs = Math.floor(simTimeSec % 60);
+    document.getElementById('stat-time').textContent = `${mins}:${String(secs).padStart(2,'0')}`;
+    document.getElementById('stat-depth').textContent = maxD.toFixed(2) + ' m';
+
+    const floodAreaKm2 = (floodedCells * cellSizeM * cellSizeM) / 1e6;
+    document.getElementById('stat-area').textContent = floodAreaKm2.toFixed(3) + ' km²';
+    document.getElementById('stat-vol').textContent = totalVol.toFixed(0) + ' m³';
+
+    // Actualizar gráfico cada 30 segundos simulados
+    if (simTimeSec % 30 < parseInt(document.getElementById('sim-speed').value)) {
+        const t = `${mins}:${String(secs).padStart(2,'0')}`;
+        chartLabels.push(t);
+        chartArea.push(floodAreaKm2);
+        if (chartLabels.length > 50) { chartLabels.shift(); chartArea.shift(); }
+        if (floodChart) floodChart.update('quiet');
+    }
+
+    // Color del agua basado en profundidad máxima
+    if (waterMesh) {
+        const intensity = Math.min(1, maxD / 2);
+        const r = Math.round(intensity * 220);
+        const g = Math.round(50 - intensity * 40);
+        const b = Math.round(220 - intensity * 90);
+        waterMesh.material.color.setRGB(r/255, g/255, b/255);
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CONTROLES UI
+// ═══════════════════════════════════════════════════════════════════════════
+
+function startSimulation() {
+    if (!isTerrainLoaded) return;
+    waterData = new Float32Array(GRID_W * GRID_H).fill(0);
+    simTimeSec = 0;
+    chartLabels = []; chartArea = [];
+    if (floodChart) floodChart.update('quiet');
+    simRunning = true;
+    simPaused = false;
+    document.getElementById('btn-start').disabled = true;
+    document.getElementById('btn-pause').disabled = false;
+    document.getElementById('btn-reset').disabled = false;
+    updateBadge('SIMULANDO', 'red');
+}
+
+function togglePause() {
+    simPaused = !simPaused;
+    document.getElementById('btn-pause').textContent = simPaused ? '▶ Resumir' : '⏸';
+    updateBadge(simPaused ? 'PAUSADO' : 'SIMULANDO', simPaused ? 'yellow' : 'red');
+}
+
+function resetSimulation() {
+    simRunning = false;
+    simPaused = false;
+    simTimeSec = 0;
+    if (waterData) waterData.fill(0);
+    chartLabels = []; chartArea = [];
+    if (floodChart) floodChart.update('quiet');
+    document.getElementById('btn-start').disabled = false;
+    document.getElementById('btn-pause').disabled = true;
+    document.getElementById('btn-pause').textContent = '⏸';
+    document.getElementById('stat-time').textContent = '0:00';
+    document.getElementById('stat-depth').textContent = '0.00 m';
+    document.getElementById('stat-area').textContent = '0.000 km²';
+    document.getElementById('stat-vol').textContent = '0 m³';
+    updateBadge('LISTO', 'blue');
+}
+
+function resetCamera() {
+    camera.position.set(0, 60, 80);
+    controls.target.set(0, 0, 0);
+    controls.update();
+}
+
+function toggleView() {
+    if (viewMode === 'perspective') {
+        camera.position.set(0, 150, 0);
+        controls.target.set(0, 0, 0);
+        viewMode = 'top';
+    } else {
+        camera.position.set(0, 60, 80);
+        viewMode = 'perspective';
+    }
+    controls.update();
+}
+
+function setUILoading(loading) {
+    document.getElementById('btn-load-terrain').disabled = loading;
+    document.getElementById('load-progress').className = loading ? '' : 'hidden';
+}
+
+function setProgress(pct, msg) {
+    document.getElementById('load-bar').style.width = pct + '%';
+    const ls = document.getElementById('load-status');
+    ls.classList.remove('hidden');
+    ls.textContent = msg;
+}
+
+function updateBadge(text, color) {
+    const b = document.getElementById('sim-state-badge');
+    b.textContent = '● ' + text;
+    b.className = 'badge badge-' + color;
+}
+
+async function loadRealDataToSim() {
+    try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        if (data.sense?.rain_mm != null) {
+            document.getElementById('rain-intensity').value = Math.min(200, data.sense.rain_mm * 6);
+            document.getElementById('lbl-rain').textContent = document.getElementById('rain-intensity').value + ' mm/h';
+        }
+        if (data.sense?.humidity != null) {
+            document.getElementById('soil-moisture').value = data.sense.humidity;
+            document.getElementById('lbl-moist').textContent = data.sense.humidity + '%';
+        }
+    } catch(e) {
+        console.warn('No se pudieron cargar datos reales:', e.message);
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  GRÁFICO DE INUNDACIÓN
+// ═══════════════════════════════════════════════════════════════════════════
+
+function initFloodChart() {
+    const ctx = document.getElementById('flood-chart').getContext('2d');
+    floodChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: chartLabels,
+            datasets: [{
+                label: 'Área Inundada (km²)',
+                data: chartArea,
+                borderColor: '#ef4444',
+                backgroundColor: 'rgba(239,68,68,0.15)',
+                fill: true,
+                tension: 0.4,
+                borderWidth: 2,
+                pointRadius: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { ticks: { color: '#475569', maxTicksLimit: 6 }, grid: { color: '#1e3a5f' } },
+                y: { ticks: { color: '#ef4444', maxTicksLimit: 4 }, grid: { color: '#1e3a5f' }, min: 0 }
+            }
+        }
+    });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  DATOS EN TIEMPO REAL DEL PANEL
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function loadRealDataPanel() {
+    try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        const mb = data.microbit || {};
+        const sense = data.sense || {};
+        const ai = data.ai || {};
+
+        let html = '';
+        if (mb.connected && sense.has_sensor) {
+            html = `
+            <div class="stat-row"><span class="stat-key">Lluvia</span><span class="stat-val">${sense.rain_mm ?? '—'} mm</span></div>
+            <div class="stat-row"><span class="stat-key">Humedad</span><span class="stat-val">${sense.humidity ?? '—'}%</span></div>
+            <div class="stat-row"><span class="stat-key">Nivel Agua</span><span class="stat-val">${sense.water_level ?? '—'} cm</span></div>
+            <div class="stat-row"><span class="stat-key">Riesgo IA</span><span class="stat-val">${ai.risk ?? '—'}</span></div>
+            `;
+        } else {
+            html = `<div class="text-xs text-slate-500 italic py-2 text-center">
+                ${mb.connected ? 'Sensor activo, datos en proceso...' : '⚠️ Microbit no conectada'}
+            </div>`;
+        }
+
+        // Datos de API disponibles aunque no haya microbit
+        if (ai.exact_probability_pct != null) {
+            html += `<div class="stat-row mt-1"><span class="stat-key">Prob. Inundación</span><span class="stat-val text-${ai.risk === 'CRITICO' ? 'red' : ai.risk === 'ALTO' ? 'orange' : 'blue'}-400">${parseFloat(ai.exact_probability_pct).toFixed(1)}%</span></div>`;
+        }
+
+        document.getElementById('real-data-panel').innerHTML = html;
+    } catch(e) {
+        document.getElementById('real-data-panel').innerHTML =
+            '<div class="text-xs text-slate-500 italic">Core IA no disponible</div>';
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════════════════════════════
+
+document.addEventListener('DOMContentLoaded', () => {
+    initThree();
+    initFloodChart();
+    loadRealDataPanel();
+    setInterval(loadRealDataPanel, 10000);
+});
+</script>
+
+</body>
+</html>
