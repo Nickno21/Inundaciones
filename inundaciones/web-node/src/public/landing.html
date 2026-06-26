@@ -1,0 +1,1621 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPATI — Sistema de Predicción con Alerta Temprana de Inundaciones</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
+<script src="https://unpkg.com/@studio-freight/lenis@1.0.42/bundled/lenis.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+/* ═══════════════════════════════════════════════════════════
+   VARIABLES & RESET
+═══════════════════════════════════════════════════════════ */
+:root {
+  --c0: #020617; --c1: #0f172a; --c2: #1e293b;
+  --sky: #38bdf8; --blue: #0ea5e9; --accent: #60a5fa;
+  --glow: rgba(56,189,248,.25); --glow2: rgba(14,165,233,.15);
+  --white: #ffffff; --muted: #94a3b8; --danger: #ef4444;
+  --warn: #f97316; --ok: #22c55e;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: 'Inter', sans-serif;
+  background: var(--c0);
+  color: var(--white);
+  overflow-x: hidden;
+  cursor: none;
+}
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--c0); }
+::-webkit-scrollbar-thumb { background: var(--blue); border-radius: 2px; }
+
+/* ═══════════════════════════════════════════════════════════
+   CUSTOM CURSOR
+═══════════════════════════════════════════════════════════ */
+#cursor { position:fixed; width:10px; height:10px; background:var(--sky); border-radius:50%; pointer-events:none; z-index:9999; transform:translate(-50%,-50%); transition:transform .1s,width .2s,height .2s; mix-blend-mode:screen; }
+#cursor-ring { position:fixed; width:36px; height:36px; border:1.5px solid rgba(56,189,248,.5); border-radius:50%; pointer-events:none; z-index:9998; transform:translate(-50%,-50%); transition:transform .08s; }
+body:hover #cursor { opacity:1; }
+
+/* ═══════════════════════════════════════════════════════════
+   BACKGROUND
+═══════════════════════════════════════════════════════════ */
+#bg-canvas { position:fixed; top:0; left:0; width:100%; height:100%; z-index:0; pointer-events:none; }
+.grid-overlay {
+  position:fixed; top:0; left:0; width:100%; height:100%;
+  background-image:
+    linear-gradient(rgba(56,189,248,.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56,189,248,.04) 1px, transparent 1px);
+  background-size:60px 60px;
+  z-index:1; pointer-events:none;
+  animation: gridShift 20s linear infinite;
+}
+@keyframes gridShift { from{background-position:0 0} to{background-position:60px 60px} }
+.noise { position:fixed; top:0; left:0; width:100%; height:100%; opacity:.025; z-index:1; pointer-events:none; background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E"); }
+
+/* ═══════════════════════════════════════════════════════════
+   NAVIGATION
+═══════════════════════════════════════════════════════════ */
+nav {
+  position:fixed; top:0; left:0; right:0; z-index:100;
+  padding:16px 48px;
+  display:flex; align-items:center; justify-content:space-between;
+  background:rgba(2,6,23,.7); backdrop-filter:blur(20px);
+  border-bottom:1px solid rgba(56,189,248,.1);
+  transition:all .3s;
+}
+nav .logo { font-family:'Orbitron',sans-serif; font-size:22px; font-weight:900; color:var(--sky); letter-spacing:.2em; text-shadow:0 0 20px var(--sky); }
+nav .logo span { font-size:9px; display:block; letter-spacing:.3em; color:var(--muted); font-weight:400; font-family:'Inter',sans-serif; }
+nav ul { list-style:none; display:flex; gap:32px; }
+nav ul li a { color:var(--muted); font-size:13px; font-weight:500; text-decoration:none; letter-spacing:.1em; text-transform:uppercase; transition:color .2s; position:relative; }
+nav ul li a::after { content:''; position:absolute; bottom:-4px; left:0; width:0; height:1px; background:var(--sky); transition:width .3s; }
+nav ul li a:hover { color:var(--sky); }
+nav ul li a:hover::after { width:100%; }
+.nav-cta { background:linear-gradient(135deg,var(--blue),var(--accent)); padding:10px 24px; border-radius:6px; font-size:12px; font-weight:700; text-decoration:none; color:#fff; letter-spacing:.1em; text-transform:uppercase; transition:all .2s; border:none; cursor:pointer; }
+.nav-cta:hover { box-shadow:0 0 24px rgba(14,165,233,.5); transform:translateY(-1px); }
+
+/* ═══════════════════════════════════════════════════════════
+   HERO
+═══════════════════════════════════════════════════════════ */
+#hero {
+  position:relative; z-index:10; min-height:100vh;
+  display:flex; align-items:center;
+  padding:120px 48px 80px;
+  overflow:hidden;
+}
+.hero-content { max-width:600px; flex-shrink:0; }
+.hero-badge { display:inline-flex; align-items:center; gap:8px; background:rgba(56,189,248,.1); border:1px solid rgba(56,189,248,.3); border-radius:100px; padding:6px 16px; font-size:11px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--sky); margin-bottom:28px; }
+.hero-badge::before { content:''; width:6px; height:6px; background:var(--sky); border-radius:50%; animation:pulse 1.5s infinite; box-shadow:0 0 8px var(--sky); }
+@keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(1.3)} }
+.hero-title { font-family:'Orbitron',sans-serif; font-size:clamp(64px,9vw,120px); font-weight:900; line-height:.9; letter-spacing:-.02em; margin-bottom:20px; }
+.hero-title .t1 { display:block; background:linear-gradient(135deg,#fff 30%,var(--sky) 70%,var(--accent)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; text-shadow:none; }
+.hero-title .t1::after { content:'SPATI'; position:absolute; left:0; top:0; background:linear-gradient(135deg,var(--sky),var(--accent)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; opacity:.15; transform:translate(3px,3px); z-index:-1; }
+.hero-subtitle { font-family:'Orbitron',sans-serif; font-size:clamp(12px,1.5vw,16px); font-weight:400; letter-spacing:.25em; text-transform:uppercase; color:var(--sky); margin-bottom:20px; }
+.hero-desc { font-size:16px; line-height:1.8; color:var(--muted); max-width:480px; margin-bottom:40px; }
+.hero-desc strong { color:var(--sky); font-weight:600; }
+.hero-btns { display:flex; gap:16px; flex-wrap:wrap; }
+.btn-primary {
+  padding:14px 32px; background:linear-gradient(135deg,var(--blue),var(--accent));
+  border:none; border-radius:8px; font-size:13px; font-weight:700;
+  letter-spacing:.1em; text-transform:uppercase; color:#fff; cursor:pointer;
+  text-decoration:none; display:inline-flex; align-items:center; gap:8px;
+  transition:all .3s; position:relative; overflow:hidden;
+}
+.btn-primary::before { content:''; position:absolute; top:0; left:-100%; width:100%; height:100%; background:linear-gradient(90deg,transparent,rgba(255,255,255,.15),transparent); transition:left .5s; }
+.btn-primary:hover::before { left:100%; }
+.btn-primary:hover { box-shadow:0 0 40px rgba(14,165,233,.6); transform:translateY(-2px); }
+.btn-secondary {
+  padding:14px 32px; background:transparent; border:1px solid rgba(56,189,248,.4);
+  border-radius:8px; font-size:13px; font-weight:700; letter-spacing:.1em;
+  text-transform:uppercase; color:var(--sky); cursor:pointer; text-decoration:none;
+  display:inline-flex; align-items:center; gap:8px; transition:all .3s;
+}
+.btn-secondary:hover { background:rgba(56,189,248,.1); border-color:var(--sky); box-shadow:0 0 20px rgba(56,189,248,.2); transform:translateY(-2px); }
+#hero-globe { position:absolute; right:-5%; top:50%; transform:translateY(-50%); width:min(700px,55vw); height:min(700px,55vw); z-index:5; }
+#globe-canvas { width:100%; height:100%; }
+.hero-scroll { position:absolute; bottom:40px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:8px; opacity:.5; animation:scrollBob 2s infinite; }
+@keyframes scrollBob { 0%,100%{transform:translateX(-50%) translateY(0)} 50%{transform:translateX(-50%) translateY(6px)} }
+.hero-scroll span { font-size:10px; letter-spacing:.2em; color:var(--muted); text-transform:uppercase; }
+.hero-scroll svg { width:20px; height:20px; color:var(--muted); }
+
+/* ═══════════════════════════════════════════════════════════
+   SECTIONS COMMON
+═══════════════════════════════════════════════════════════ */
+section { position:relative; z-index:10; padding:100px 48px; }
+.section-label { display:inline-flex; align-items:center; gap:8px; font-size:10px; font-weight:700; letter-spacing:.3em; text-transform:uppercase; color:var(--sky); margin-bottom:16px; }
+.section-label::before { content:''; width:24px; height:1px; background:var(--sky); }
+.section-title { font-family:'Orbitron',sans-serif; font-size:clamp(28px,4vw,52px); font-weight:900; line-height:1.1; margin-bottom:16px; }
+.section-desc { font-size:16px; color:var(--muted); line-height:1.8; max-width:600px; margin-bottom:60px; }
+.glass {
+  background:rgba(15,23,42,.7); backdrop-filter:blur(20px);
+  border:1px solid rgba(56,189,248,.15); border-radius:16px;
+}
+.glow-line { width:80px; height:2px; background:linear-gradient(90deg,transparent,var(--sky),transparent); margin:16px 0 40px; }
+
+/* ═══════════════════════════════════════════════════════════
+   STATS BAR
+═══════════════════════════════════════════════════════════ */
+#stats-bar { padding:40px 48px; background:rgba(14,165,233,.06); border-top:1px solid rgba(56,189,248,.1); border-bottom:1px solid rgba(56,189,248,.1); }
+.stats-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:0; }
+.stat-block { text-align:center; padding:20px; border-right:1px solid rgba(56,189,248,.1); }
+.stat-block:last-child { border-right:none; }
+.stat-num { font-family:'Orbitron',sans-serif; font-size:clamp(28px,4vw,48px); font-weight:900; color:var(--sky); display:block; text-shadow:0 0 30px rgba(56,189,248,.5); }
+.stat-label { font-size:11px; color:var(--muted); letter-spacing:.15em; text-transform:uppercase; margin-top:6px; display:block; }
+
+/* ═══════════════════════════════════════════════════════════
+   HOW IT WORKS — NODE NETWORK
+═══════════════════════════════════════════════════════════ */
+#como-funciona { overflow:hidden; }
+#network-container { position:relative; width:100%; height:600px; }
+#network-svg { position:absolute; top:0; left:0; width:100%; height:100%; }
+.node {
+  position:absolute; transform:translate(-50%,-50%);
+  width:80px; height:80px; border-radius:50%;
+  background:rgba(15,23,42,.9); border:1px solid rgba(56,189,248,.3);
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  cursor:pointer; transition:all .3s;
+  box-shadow:0 0 20px rgba(56,189,248,.1);
+  backdrop-filter:blur(10px);
+}
+.node:hover { border-color:var(--sky); box-shadow:0 0 40px rgba(56,189,248,.4); transform:translate(-50%,-50%) scale(1.15); }
+.node .icon { font-size:24px; line-height:1; }
+.node .label { font-size:8px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); text-align:center; margin-top:4px; line-height:1.2; }
+.node.core { width:110px; height:110px; background:rgba(14,165,233,.15); border-color:var(--sky); border-width:2px; box-shadow:0 0 60px rgba(56,189,248,.3); }
+.node.core .icon { font-size:32px; }
+.node.core .label { color:var(--sky); font-size:9px; }
+
+/* ═══════════════════════════════════════════════════════════
+   AI CORE
+═══════════════════════════════════════════════════════════ */
+#ai-core { text-align:center; overflow:hidden; }
+.core-wrapper { position:relative; display:inline-block; margin:60px 0; }
+.core-ring { position:absolute; border-radius:50%; border:1px solid; animation:spinRing linear infinite; }
+.ring-1 { width:340px; height:340px; top:50%; left:50%; transform:translate(-50%,-50%); border-color:rgba(56,189,248,.2); animation-duration:20s; }
+.ring-2 { width:280px; height:280px; top:50%; left:50%; transform:translate(-50%,-50%); border-color:rgba(56,189,248,.3); animation-duration:15s; animation-direction:reverse; border-style:dashed; }
+.ring-3 { width:220px; height:220px; top:50%; left:50%; transform:translate(-50%,-50%); border-color:rgba(56,189,248,.4); animation-duration:10s; }
+@keyframes spinRing { from{transform:translate(-50%,-50%) rotate(0deg)} to{transform:translate(-50%,-50%) rotate(360deg)} }
+.core-circle {
+  width:180px; height:180px; border-radius:50%;
+  background:radial-gradient(circle,rgba(14,165,233,.3) 0%,rgba(2,6,23,.9) 70%);
+  border:2px solid var(--sky); display:flex; flex-direction:column; align-items:center; justify-content:center;
+  box-shadow:0 0 80px rgba(56,189,248,.4), inset 0 0 40px rgba(56,189,248,.15);
+  animation:corePulse 3s ease-in-out infinite;
+}
+@keyframes corePulse { 0%,100%{box-shadow:0 0 80px rgba(56,189,248,.4),inset 0 0 40px rgba(56,189,248,.15)} 50%{box-shadow:0 0 120px rgba(56,189,248,.7),inset 0 0 60px rgba(56,189,248,.3)} }
+.core-text { font-family:'Orbitron',sans-serif; font-size:10px; font-weight:900; letter-spacing:.2em; color:var(--sky); line-height:1.2; text-align:center; }
+.core-version { font-size:8px; color:var(--muted); margin-top:4px; }
+.orbit-dot { position:absolute; width:8px; height:8px; border-radius:50%; background:var(--sky); box-shadow:0 0 12px var(--sky); }
+.core-stats { display:flex; gap:20px; justify-content:center; flex-wrap:wrap; margin-top:40px; }
+.core-stat { glass; padding:20px 28px; border-radius:12px; background:rgba(15,23,42,.7); border:1px solid rgba(56,189,248,.15); text-align:center; min-width:120px; }
+.core-stat .val { font-family:'Orbitron',sans-serif; font-size:28px; font-weight:900; color:var(--sky); display:block; }
+.core-stat .lbl { font-size:10px; color:var(--muted); letter-spacing:.1em; text-transform:uppercase; margin-top:4px; }
+
+/* ═══════════════════════════════════════════════════════════
+   DASHBOARD SIMULATION
+═══════════════════════════════════════════════════════════ */
+#dashboard-sim { background:rgba(14,165,233,.03); }
+.dash-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:20px; }
+.dash-card {
+  glass; padding:24px; border-radius:14px;
+  background:rgba(15,23,42,.8); border:1px solid rgba(56,189,248,.15);
+  position:relative; overflow:hidden; transition:all .3s;
+}
+.dash-card:hover { border-color:rgba(56,189,248,.4); box-shadow:0 0 30px rgba(56,189,248,.15); transform:translateY(-4px); }
+.dash-card::before { content:''; position:absolute; top:0; left:0; right:0; height:2px; background:linear-gradient(90deg,transparent,var(--sky),transparent); opacity:.5; }
+.dash-card .icon { font-size:28px; margin-bottom:12px; }
+.dash-card .metric-label { font-size:11px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin-bottom:8px; }
+.dash-card .metric-value { font-family:'Orbitron',sans-serif; font-size:36px; font-weight:900; color:var(--white); line-height:1; }
+.dash-card .metric-unit { font-size:14px; color:var(--muted); margin-left:4px; }
+.dash-card .metric-bar { height:3px; background:rgba(56,189,248,.15); border-radius:2px; margin-top:12px; overflow:hidden; }
+.dash-card .metric-fill { height:100%; background:linear-gradient(90deg,var(--blue),var(--sky)); border-radius:2px; transition:width 1s ease; box-shadow:0 0 8px var(--sky); }
+.dash-card .metric-trend { font-size:11px; color:var(--ok); margin-top:8px; }
+.dash-card .metric-trend.warn { color:var(--warn); }
+.dash-card .metric-trend.danger { color:var(--danger); }
+
+/* ═══════════════════════════════════════════════════════════
+   FLOOD PROBABILITY
+═══════════════════════════════════════════════════════════ */
+#flood-prob { overflow:hidden; }
+.prob-layout { display:grid; grid-template-columns:1fr 1fr; gap:60px; align-items:center; }
+.prob-left { }
+.prob-gauge-wrap { display:flex; justify-content:center; align-items:center; }
+.prob-gauge { position:relative; width:300px; height:300px; }
+#prob-canvas { width:100%; height:100%; }
+.prob-center { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); text-align:center; }
+.prob-num { font-family:'Orbitron',sans-serif; font-size:56px; font-weight:900; line-height:1; }
+.prob-label { font-size:12px; letter-spacing:.15em; text-transform:uppercase; color:var(--muted); margin-top:4px; }
+.risk-levels { display:flex; flex-direction:column; gap:12px; margin-top:32px; }
+.risk-item { display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:8px; background:rgba(15,23,42,.5); border:1px solid rgba(255,255,255,.05); }
+.risk-dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; }
+.risk-info { flex:1; }
+.risk-name { font-size:12px; font-weight:700; letter-spacing:.08em; }
+.risk-range { font-size:10px; color:var(--muted); }
+.risk-bar { height:4px; background:rgba(255,255,255,.1); border-radius:2px; margin-top:6px; overflow:hidden; }
+.risk-fill { height:100%; border-radius:2px; }
+.prob-right { }
+.prob-details { display:flex; flex-direction:column; gap:16px; }
+.prob-detail-item { padding:20px 24px; border-radius:12px; background:rgba(15,23,42,.7); border:1px solid rgba(56,189,248,.1); }
+.prob-detail-item .detail-label { font-size:10px; letter-spacing:.15em; text-transform:uppercase; color:var(--muted); margin-bottom:6px; }
+.prob-detail-item .detail-val { font-family:'Orbitron',sans-serif; font-size:22px; font-weight:700; }
+.prob-detail-item .detail-sub { font-size:12px; color:var(--muted); margin-top:4px; }
+
+/* ═══════════════════════════════════════════════════════════
+   CITY MAP
+═══════════════════════════════════════════════════════════ */
+#mapa-ciudad { background:rgba(14,165,233,.02); }
+.city-layout { display:grid; grid-template-columns:1fr 1fr; gap:40px; align-items:start; }
+.city-map { position:relative; border-radius:16px; overflow:hidden; border:1px solid rgba(56,189,248,.2); box-shadow:0 0 40px rgba(56,189,248,.1); aspect-ratio:1; }
+#city-canvas { width:100%; height:100%; display:block; }
+.city-legend { display:flex; flex-direction:column; gap:12px; }
+.city-legend h3 { font-family:'Orbitron',sans-serif; font-size:14px; letter-spacing:.15em; color:var(--sky); margin-bottom:8px; }
+.zone-card { padding:16px 20px; border-radius:10px; background:rgba(15,23,42,.7); border:1px solid rgba(56,189,248,.1); cursor:pointer; transition:all .3s; }
+.zone-card:hover { border-color:rgba(56,189,248,.3); transform:translateX(4px); }
+.zone-card .zone-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+.zone-name { font-size:13px; font-weight:700; }
+.zone-badge { font-size:9px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; padding:3px 10px; border-radius:100px; }
+.zone-progress { height:3px; border-radius:2px; overflow:hidden; background:rgba(255,255,255,.1); }
+.zone-fill { height:100%; border-radius:2px; transition:width 1.5s ease; }
+.zone-sub { font-size:10px; color:var(--muted); margin-top:6px; }
+
+/* ═══════════════════════════════════════════════════════════
+   WATER LEVEL SIMULATION
+═══════════════════════════════════════════════════════════ */
+#water-sim { overflow:hidden; }
+.water-layout { display:grid; grid-template-columns:1fr 1fr; gap:60px; align-items:center; }
+.water-tank { position:relative; width:280px; height:400px; border-radius:16px; border:2px solid rgba(56,189,248,.3); overflow:hidden; background:rgba(2,6,23,.8); box-shadow:0 0 40px rgba(56,189,248,.15); margin:0 auto; }
+.water-fill { position:absolute; bottom:0; left:0; right:0; background:linear-gradient(to bottom, rgba(56,189,248,.8), rgba(14,165,233,.6)); transition:height 3s ease; }
+.water-fill::before { content:''; position:absolute; top:0; left:-100%; width:300%; height:40px; background:radial-gradient(ellipse 50% 20px at 50% 50%, rgba(255,255,255,.3) 0%, transparent 100%); animation:waveAnim 2s linear infinite; }
+.water-fill::after { content:''; position:absolute; top:8px; left:-100%; width:300%; height:30px; background:radial-gradient(ellipse 50% 15px at 50% 50%, rgba(255,255,255,.15) 0%, transparent 100%); animation:waveAnim 3s linear infinite reverse; }
+@keyframes waveAnim { from{left:-100%} to{left:0%} }
+.water-markers { position:absolute; top:0; right:8px; height:100%; display:flex; flex-direction:column; justify-content:space-evenly; }
+.water-marker { font-size:9px; color:rgba(56,189,248,.5); font-family:'Orbitron',sans-serif; }
+.water-label { position:absolute; top:16px; left:0; right:0; text-align:center; font-size:10px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:rgba(56,189,248,.7); }
+.water-level-line { position:absolute; left:0; right:0; height:2px; background:rgba(239,68,68,.6); box-shadow:0 0 8px rgba(239,68,68,.5); transition:bottom 3s ease; }
+.water-level-label { position:absolute; left:8px; font-size:9px; color:#ef4444; transform:translateY(-100%); margin-top:-4px; }
+.water-stats { display:flex; flex-direction:column; gap:20px; }
+.water-stat { padding:20px 24px; border-radius:12px; background:rgba(15,23,42,.7); border:1px solid rgba(56,189,248,.1); }
+.water-stat .ws-label { font-size:10px; letter-spacing:.15em; color:var(--muted); text-transform:uppercase; margin-bottom:8px; }
+.water-stat .ws-val { font-family:'Orbitron',sans-serif; font-size:32px; font-weight:900; color:var(--sky); }
+.water-stat .ws-sub { font-size:12px; color:var(--muted); margin-top:4px; }
+
+/* ═══════════════════════════════════════════════════════════
+   SATELLITE DATA CARDS
+═══════════════════════════════════════════════════════════ */
+#satelite { background:rgba(14,165,233,.02); }
+.sat-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:16px; }
+.sat-card {
+  padding:24px 16px; border-radius:14px; text-align:center;
+  background:rgba(15,23,42,.8); border:1px solid rgba(56,189,248,.1);
+  position:relative; overflow:hidden; cursor:pointer; transition:all .4s;
+}
+.sat-card::before { content:''; position:absolute; inset:0; background:radial-gradient(circle at 50% 0%, rgba(56,189,248,.08) 0%, transparent 60%); }
+.sat-card:hover { transform:translateY(-8px) scale(1.02); border-color:rgba(56,189,248,.5); box-shadow:0 20px 60px rgba(56,189,248,.2), 0 0 0 1px rgba(56,189,248,.3); }
+.sat-card .sat-icon { font-size:32px; margin-bottom:12px; display:block; }
+.sat-card .sat-val { font-family:'Orbitron',sans-serif; font-size:22px; font-weight:900; color:var(--sky); display:block; text-shadow:0 0 20px var(--sky); }
+.sat-card .sat-name { font-size:10px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin-top:6px; display:block; }
+.sat-card .sat-bar { height:2px; background:rgba(56,189,248,.15); border-radius:1px; margin-top:10px; overflow:hidden; }
+.sat-card .sat-fill { height:100%; background:linear-gradient(90deg,var(--blue),var(--sky)); width:0%; transition:width 1s ease; }
+.sat-card .sat-source { font-size:8px; color:rgba(94,116,151,.6); letter-spacing:.1em; margin-top:6px; text-transform:uppercase; }
+
+/* ═══════════════════════════════════════════════════════════
+   TIMELINE
+═══════════════════════════════════════════════════════════ */
+#timeline { overflow:hidden; }
+.timeline-track { display:flex; gap:0; position:relative; padding:60px 0; }
+.timeline-track::before { content:''; position:absolute; top:50%; left:0; right:0; height:1px; background:linear-gradient(90deg,transparent,rgba(56,189,248,.3),var(--sky),rgba(56,189,248,.3),transparent); }
+.tl-item { flex:1; text-align:center; position:relative; cursor:pointer; }
+.tl-node { width:48px; height:48px; border-radius:50%; background:var(--c1); border:2px solid rgba(56,189,248,.3); display:flex; align-items:center; justify-content:center; margin:0 auto 16px; font-size:18px; transition:all .3s; position:relative; z-index:2; }
+.tl-item:hover .tl-node { border-color:var(--sky); box-shadow:0 0 24px rgba(56,189,248,.5); background:rgba(56,189,248,.15); transform:scale(1.15); }
+.tl-num { font-family:'Orbitron',sans-serif; font-size:8px; font-weight:900; color:var(--muted); margin-bottom:6px; letter-spacing:.15em; }
+.tl-title { font-size:11px; font-weight:700; color:var(--white); letter-spacing:.05em; }
+.tl-desc { font-size:10px; color:var(--muted); margin-top:4px; line-height:1.4; }
+.tl-particle { position:absolute; top:50%; width:6px; height:6px; border-radius:50%; background:var(--sky); box-shadow:0 0 8px var(--sky); margin-top:-3px; animation:travelParticle 4s linear infinite; }
+@keyframes travelParticle { from{left:0;opacity:0} 10%{opacity:1} 90%{opacity:1} to{left:100%;opacity:0} }
+
+/* ═══════════════════════════════════════════════════════════
+   ALERTS
+═══════════════════════════════════════════════════════════ */
+#alertas { background:rgba(239,68,68,.02); }
+.alerts-layout { display:grid; grid-template-columns:1fr 1fr; gap:40px; }
+.alert-card { padding:28px; border-radius:14px; position:relative; overflow:hidden; cursor:pointer; transition:all .3s; }
+.alert-card::before { content:''; position:absolute; inset:0; border-radius:14px; padding:1px; -webkit-mask:linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite:xor; mask-composite:exclude; }
+.alert-verde { background:rgba(34,197,94,.08); border:1px solid rgba(34,197,94,.3); }
+.alert-verde:hover { box-shadow:0 0 40px rgba(34,197,94,.2); }
+.alert-amarilla { background:rgba(234,179,8,.08); border:1px solid rgba(234,179,8,.3); animation:alertPulse 2s ease-in-out infinite; }
+@keyframes alertPulse { 0%,100%{box-shadow:0 0 20px rgba(234,179,8,.1)} 50%{box-shadow:0 0 40px rgba(234,179,8,.3)} }
+.alert-naranja { background:rgba(249,115,22,.08); border:1px solid rgba(249,115,22,.3); animation:alertPulse2 1.5s ease-in-out infinite; }
+@keyframes alertPulse2 { 0%,100%{box-shadow:0 0 20px rgba(249,115,22,.15)} 50%{box-shadow:0 0 50px rgba(249,115,22,.4)} }
+.alert-roja { background:rgba(239,68,68,.1); border:1px solid rgba(239,68,68,.4); animation:alertPulse3 1s ease-in-out infinite; }
+@keyframes alertPulse3 { 0%,100%{box-shadow:0 0 30px rgba(239,68,68,.2)} 50%{box-shadow:0 0 60px rgba(239,68,68,.5)} }
+.alert-level { font-family:'Orbitron',sans-serif; font-size:18px; font-weight:900; letter-spacing:.2em; margin-bottom:8px; }
+.alert-desc { font-size:13px; color:var(--muted); line-height:1.6; margin-bottom:16px; }
+.alert-conditions { display:flex; flex-direction:column; gap:6px; }
+.alert-cond { font-size:11px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+.alert-cond::before { content:'›'; color:var(--sky); }
+.alert-badge-wrap { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+.abadge { font-size:9px; font-weight:700; letter-spacing:.1em; padding:3px 10px; border-radius:100px; text-transform:uppercase; }
+.alert-meter { height:4px; border-radius:2px; overflow:hidden; background:rgba(255,255,255,.1); margin-top:16px; }
+.alert-meter-fill { height:100%; border-radius:2px; }
+
+/* ═══════════════════════════════════════════════════════════
+   CHARTS
+═══════════════════════════════════════════════════════════ */
+#graficos { }
+.charts-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:24px; }
+.chart-card { padding:24px; border-radius:14px; background:rgba(15,23,42,.8); border:1px solid rgba(56,189,248,.1); position:relative; overflow:hidden; }
+.chart-card::before { content:''; position:absolute; top:0; left:0; right:0; height:1px; background:linear-gradient(90deg,transparent,rgba(56,189,248,.5),transparent); }
+.chart-title { font-size:11px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--muted); margin-bottom:4px; }
+.chart-val { font-family:'Orbitron',sans-serif; font-size:24px; font-weight:900; color:var(--sky); margin-bottom:16px; }
+.chart-canvas { height:140px; }
+
+/* ═══════════════════════════════════════════════════════════
+   IMPACT
+═══════════════════════════════════════════════════════════ */
+#impacto { background:rgba(14,165,233,.03); }
+.impact-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:24px; }
+.impact-card { padding:32px 24px; border-radius:16px; background:rgba(15,23,42,.7); border:1px solid rgba(56,189,248,.1); text-align:center; transition:all .4s; cursor:pointer; }
+.impact-card:hover { transform:translateY(-8px); border-color:rgba(56,189,248,.4); box-shadow:0 20px 60px rgba(56,189,248,.15); }
+.impact-icon { font-size:40px; margin-bottom:16px; display:block; }
+.impact-title { font-size:14px; font-weight:700; color:var(--white); margin-bottom:8px; letter-spacing:.05em; }
+.impact-desc { font-size:12px; color:var(--muted); line-height:1.7; }
+.impact-num { font-family:'Orbitron',sans-serif; font-size:36px; font-weight:900; color:var(--sky); margin-bottom:6px; display:block; }
+
+/* ═══════════════════════════════════════════════════════════
+   FOOTER
+═══════════════════════════════════════════════════════════ */
+footer {
+  position:relative; z-index:10; padding:60px 48px 40px;
+  background:rgba(2,6,23,.95); border-top:1px solid rgba(56,189,248,.1);
+}
+.footer-grid { display:grid; grid-template-columns:2fr 1fr 1fr 1fr; gap:48px; margin-bottom:40px; }
+.footer-brand .logo { font-family:'Orbitron',sans-serif; font-size:28px; font-weight:900; color:var(--sky); text-shadow:0 0 20px var(--sky); margin-bottom:12px; }
+.footer-brand p { font-size:13px; color:var(--muted); line-height:1.7; max-width:280px; margin-bottom:20px; }
+.footer-heading { font-size:11px; font-weight:700; letter-spacing:.2em; text-transform:uppercase; color:var(--sky); margin-bottom:16px; }
+.footer-links { display:flex; flex-direction:column; gap:10px; }
+.footer-links a { font-size:13px; color:var(--muted); text-decoration:none; transition:color .2s; }
+.footer-links a:hover { color:var(--sky); }
+.footer-bottom { border-top:1px solid rgba(56,189,248,.1); padding-top:20px; display:flex; justify-content:space-between; align-items:center; }
+.footer-bottom p { font-size:12px; color:rgba(94,116,151,.6); }
+.footer-tech { display:flex; gap:12px; }
+.tech-badge { font-size:9px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; padding:4px 10px; border:1px solid rgba(56,189,248,.2); border-radius:4px; color:rgba(56,189,248,.5); }
+.social-links { display:flex; gap:12px; margin-top:16px; }
+.social-link { width:36px; height:36px; border-radius:8px; background:rgba(56,189,248,.1); border:1px solid rgba(56,189,248,.2); display:flex; align-items:center; justify-content:center; text-decoration:none; font-size:14px; transition:all .3s; }
+.social-link:hover { background:rgba(56,189,248,.2); border-color:var(--sky); transform:translateY(-2px); }
+
+/* ═══════════════════════════════════════════════════════════
+   UTILITIES & RESPONSIVE
+═══════════════════════════════════════════════════════════ */
+.text-sky { color:var(--sky); }
+.text-muted { color:var(--muted); }
+.gradient-text { background:linear-gradient(135deg,var(--sky),var(--accent)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; }
+.hidden { opacity:0; transform:translateY(20px); }
+
+@media (max-width:900px) {
+  nav { padding:16px 20px; }
+  nav ul { display:none; }
+  section { padding:60px 20px; }
+  #hero { padding:120px 20px 60px; flex-direction:column; }
+  #hero-globe { position:relative; right:auto; top:auto; transform:none; width:100%; max-width:400px; height:400px; margin:40px auto 0; }
+  .hero-title { font-size:clamp(48px,12vw,80px); }
+  .stats-grid { grid-template-columns:repeat(2,1fr); }
+  .stat-block { border-right:none; border-bottom:1px solid rgba(56,189,248,.1); }
+  .dash-grid { grid-template-columns:1fr 1fr; }
+  .prob-layout { grid-template-columns:1fr; }
+  .city-layout { grid-template-columns:1fr; }
+  .water-layout { grid-template-columns:1fr; }
+  .sat-grid { grid-template-columns:repeat(2,1fr); }
+  .charts-grid { grid-template-columns:1fr; }
+  .impact-grid { grid-template-columns:repeat(2,1fr); }
+  .footer-grid { grid-template-columns:1fr; gap:32px; }
+  .footer-bottom { flex-direction:column; gap:12px; }
+  .alerts-layout { grid-template-columns:1fr; }
+  .timeline-track { flex-direction:column; padding:20px 0; }
+  .timeline-track::before { top:0; bottom:0; left:24px; right:auto; width:1px; height:auto; }
+  .tl-item { display:flex; align-items:flex-start; gap:16px; text-align:left; padding:12px 0; }
+  .tl-node { margin:0; flex-shrink:0; }
+}
+</style>
+</head>
+<body>
+
+<div id="cursor"></div>
+<div id="cursor-ring"></div>
+<canvas id="bg-canvas"></canvas>
+<div class="grid-overlay"></div>
+<div class="noise"></div>
+
+<!-- ═══════════════════════════════════════════════════════════
+     NAVIGATION
+═══════════════════════════════════════════════════════════ -->
+<nav id="navbar">
+  <div class="logo">SPATI<span>Flood AI System</span></div>
+  <ul>
+    <li><a href="#como-funciona">Sistema</a></li>
+    <li><a href="#dashboard-sim">Dashboard</a></li>
+    <li><a href="#graficos">Datos</a></li>
+    <li><a href="#impacto">Impacto</a></li>
+  </ul>
+  <a href="/dashboard" class="nav-cta">Acceder al Sistema</a>
+</nav>
+
+<!-- ═══════════════════════════════════════════════════════════
+     HERO
+═══════════════════════════════════════════════════════════ -->
+<section id="hero">
+  <div class="hero-content">
+    <div class="hero-badge" id="hero-badge">Sistema activo · Monitoreo 24/7</div>
+    <h1 class="hero-title">
+      <span class="t1" style="position:relative">SPATI</span>
+    </h1>
+    <p class="hero-subtitle">Sistema de Predicción con Alerta Temprana de Inundaciones</p>
+    <p class="hero-desc">
+      Analizamos datos de <strong>satélites NASA</strong>, sensores meteorológicos e 
+      <strong>inteligencia artificial</strong> de múltiples capas para predecir inundaciones 
+      con horas de anticipación y proteger vidas.
+    </p>
+    <div class="hero-btns">
+      <a href="/simulacion" class="btn-primary">🌊 Ver Simulación</a>
+      <a href="/explicacion" class="btn-secondary">⚙ Conocer Tecnología</a>
+    </div>
+  </div>
+  <div id="hero-globe"><canvas id="globe-canvas"></canvas></div>
+  <div class="hero-scroll">
+    <span>Scroll</span>
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     STATS BAR
+═══════════════════════════════════════════════════════════ -->
+<div id="stats-bar">
+  <div class="stats-grid">
+    <div class="stat-block"><span class="stat-num" data-target="98">0</span><span>%</span><span class="stat-label">Precisión del Modelo</span></div>
+    <div class="stat-block"><span class="stat-num" data-target="50000">0</span><span>+</span><span class="stat-label">Datos Procesados / Hora</span></div>
+    <div class="stat-block"><span class="stat-num" data-target="120">0</span><span class="stat-label">Sensores Activos</span></div>
+    <div class="stat-block"><span class="stat-num">24/7</span><span class="stat-label">Monitoreo en Tiempo Real</span></div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════
+     CÓMO FUNCIONA
+═══════════════════════════════════════════════════════════ -->
+<section id="como-funciona">
+  <div class="section-label">Arquitectura del Sistema</div>
+  <h2 class="section-title">¿Cómo funciona <span class="gradient-text">SPATI</span>?</h2>
+  <div class="glow-line"></div>
+  <p class="section-desc">Una red distribuida de fuentes de datos que converge en el núcleo de inteligencia artificial para generar predicciones en tiempo real.</p>
+  <div id="network-container">
+    <svg id="network-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+    <!-- Nodos definidos por JS -->
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     AI CORE
+═══════════════════════════════════════════════════════════ -->
+<section id="ai-core" style="background:rgba(14,165,233,.02);">
+  <div class="section-label" style="justify-content:center">Motor de Inteligencia Artificial</div>
+  <h2 class="section-title" style="text-align:center">OmniBrain <span class="gradient-text">Core IA</span></h2>
+  <div class="glow-line" style="margin:16px auto 40px"></div>
+  <div class="core-wrapper">
+    <div class="core-ring ring-1"></div>
+    <div class="core-ring ring-2"></div>
+    <div class="core-ring ring-3"></div>
+    <div class="core-circle">
+      <div class="core-text">SPATI<br>AI CORE</div>
+      <div class="core-version">v10.0 · Ensemble</div>
+    </div>
+  </div>
+  <div class="core-stats">
+    <div class="core-stat"><span class="val" data-core="rf">RF</span><span class="lbl">Random Forest</span></div>
+    <div class="core-stat"><span class="val" data-core="xgb">XGB</span><span class="lbl">XGBoost</span></div>
+    <div class="core-stat"><span class="val" data-core="tf">TF</span><span class="lbl">Transformer</span></div>
+    <div class="core-stat"><span class="val" data-core="lstm">LSTM</span><span class="lbl">BiLSTM</span></div>
+    <div class="core-stat"><span class="val" data-core="mc">MC</span><span class="lbl">Monte Carlo</span></div>
+  </div>
+  <p style="text-align:center;color:var(--muted);font-size:13px;max-width:600px;margin:24px auto 0;line-height:1.7;">
+    Cinco modelos de machine learning trabajan en paralelo. Sus predicciones se combinan mediante 
+    pesos adaptativos y se validan con 1000 simulaciones de Monte Carlo para garantizar intervalos 
+    de confianza estadísticamente robustos.
+  </p>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     DASHBOARD SIMULATION
+═══════════════════════════════════════════════════════════ -->
+<section id="dashboard-sim">
+  <div class="section-label">Panel de Monitoreo</div>
+  <h2 class="section-title">Dashboard en <span class="gradient-text">Tiempo Real</span></h2>
+  <div class="glow-line"></div>
+  <div class="dash-grid">
+    <div class="dash-card">
+      <div class="icon">💧</div>
+      <div class="metric-label">Nivel del Agua</div>
+      <div><span class="metric-value" id="m-water">--</span><span class="metric-unit">cm</span></div>
+      <div class="metric-bar"><div class="metric-fill" id="b-water" style="width:0%"></div></div>
+      <div class="metric-trend" id="t-water">↑ +2.3 cm en última hora</div>
+    </div>
+    <div class="dash-card">
+      <div class="icon">🌧️</div>
+      <div class="metric-label">Lluvia Acumulada</div>
+      <div><span class="metric-value" id="m-rain">--</span><span class="metric-unit">mm</span></div>
+      <div class="metric-bar"><div class="metric-fill" id="b-rain" style="width:0%"></div></div>
+      <div class="metric-trend" id="t-rain">→ 45 mm / 24 horas</div>
+    </div>
+    <div class="dash-card">
+      <div class="icon">🌱</div>
+      <div class="metric-label">Humedad del Suelo</div>
+      <div><span class="metric-value" id="m-hum">--</span><span class="metric-unit">%</span></div>
+      <div class="metric-bar"><div class="metric-fill" id="b-hum" style="width:0%"></div></div>
+      <div class="metric-trend warn" id="t-hum">⚠ Suelo semi-saturado</div>
+    </div>
+    <div class="dash-card">
+      <div class="icon">🌡️</div>
+      <div class="metric-label">Temperatura</div>
+      <div><span class="metric-value" id="m-temp">--</span><span class="metric-unit">°C</span></div>
+      <div class="metric-bar"><div class="metric-fill" id="b-temp" style="width:0%;background:linear-gradient(90deg,#f97316,#ef4444)"></div></div>
+      <div class="metric-trend">→ Estable</div>
+    </div>
+    <div class="dash-card">
+      <div class="icon">💨</div>
+      <div class="metric-label">Velocidad del Viento</div>
+      <div><span class="metric-value" id="m-wind">--</span><span class="metric-unit">km/h</span></div>
+      <div class="metric-bar"><div class="metric-fill" id="b-wind" style="width:0%;background:linear-gradient(90deg,#a855f7,#60a5fa)"></div></div>
+      <div class="metric-trend" id="t-wind">→ Ráfagas moderadas</div>
+    </div>
+    <div class="dash-card" style="border-color:rgba(56,189,248,.3);background:rgba(14,165,233,.08);">
+      <div class="icon">🤖</div>
+      <div class="metric-label">Predicción IA</div>
+      <div><span class="metric-value gradient-text" id="m-risk">BAJO</span></div>
+      <div class="metric-bar"><div class="metric-fill" id="b-risk" style="width:0%;background:linear-gradient(90deg,#22c55e,#38bdf8)"></div></div>
+      <div class="metric-trend" id="t-risk">✔ Sin riesgo inmediato</div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     FLOOD PROBABILITY
+═══════════════════════════════════════════════════════════ -->
+<section id="flood-prob" style="background:rgba(14,165,233,.02);">
+  <div class="section-label">Evaluación de Riesgo</div>
+  <h2 class="section-title">Probabilidad de <span class="gradient-text">Inundación</span></h2>
+  <div class="glow-line"></div>
+  <div class="prob-layout">
+    <div class="prob-left">
+      <div class="prob-gauge-wrap">
+        <div class="prob-gauge">
+          <canvas id="prob-canvas" width="300" height="300"></canvas>
+          <div class="prob-center">
+            <div class="prob-num" id="prob-num" style="color:#22c55e">0%</div>
+            <div class="prob-label">Probabilidad</div>
+          </div>
+        </div>
+      </div>
+      <div class="risk-levels">
+        <div class="risk-item"><div class="risk-dot" style="background:#22c55e;box-shadow:0 0 8px #22c55e"></div><div class="risk-info"><div class="risk-name" style="color:#22c55e">BAJO</div><div class="risk-range">0 – 24%</div><div class="risk-bar"><div class="risk-fill" style="width:24%;background:#22c55e"></div></div></div></div>
+        <div class="risk-item"><div class="risk-dot" style="background:#eab308;box-shadow:0 0 8px #eab308"></div><div class="risk-info"><div class="risk-name" style="color:#eab308">MEDIO</div><div class="risk-range">25 – 49%</div><div class="risk-bar"><div class="risk-fill" style="width:49%;background:#eab308"></div></div></div></div>
+        <div class="risk-item"><div class="risk-dot" style="background:#f97316;box-shadow:0 0 8px #f97316"></div><div class="risk-info"><div class="risk-name" style="color:#f97316">ALTO</div><div class="risk-range">50 – 74%</div><div class="risk-bar"><div class="risk-fill" style="width:74%;background:#f97316"></div></div></div></div>
+        <div class="risk-item"><div class="risk-dot" style="background:#ef4444;box-shadow:0 0 8px #ef4444"></div><div class="risk-info"><div class="risk-name" style="color:#ef4444">CRÍTICO</div><div class="risk-range">75 – 100%</div><div class="risk-bar"><div class="risk-fill" style="width:100%;background:#ef4444"></div></div></div></div>
+      </div>
+    </div>
+    <div class="prob-right">
+      <div class="prob-details">
+        <div class="prob-detail-item"><div class="detail-label">Tiempo estimado al desborde</div><div class="detail-val gradient-text" id="pd-flood">N/A</div><div class="detail-sub">Basado en tasa de subida actual</div></div>
+        <div class="prob-detail-item"><div class="detail-label">Escurrimiento superficial</div><div class="detail-val" id="pd-runoff" style="color:#60a5fa">0.0 mm</div><div class="detail-sub">Método SCS Curve Number</div></div>
+        <div class="prob-detail-item"><div class="detail-label">Saturación del suelo</div><div class="detail-val" id="pd-sat" style="color:#a855f7">40.0 %</div><div class="detail-sub">Modelo Green-Ampt + ODE dinámico</div></div>
+        <div class="prob-detail-item"><div class="detail-label">Intervalo de confianza (95%)</div><div class="detail-val" id="pd-ci" style="color:#22c55e">[ 0% — 8% ]</div><div class="detail-sub">Monte Carlo · 1000 simulaciones</div></div>
+        <div class="prob-detail-item"><div class="detail-label">Trigger hidrológico</div><div class="detail-val" id="pd-trigger" style="color:#22c55e">✔ INACTIVO</div><div class="detail-sub">Activa cuando humedad &gt;90% y runoff &gt;15mm</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     CITY MAP
+═══════════════════════════════════════════════════════════ -->
+<section id="mapa-ciudad">
+  <div class="section-label">Mapa de Riesgo</div>
+  <h2 class="section-title">Centro de <span class="gradient-text">Monitoreo Urbano</span></h2>
+  <div class="glow-line"></div>
+  <div class="city-layout">
+    <div class="city-map"><canvas id="city-canvas" width="500" height="500"></canvas></div>
+    <div class="city-legend">
+      <h3>ZONAS DE RIESGO</h3>
+      <div class="zone-card" id="zone-norte">
+        <div class="zone-header"><span class="zone-name">🏙️ Zona Norte</span><span class="zone-badge" style="background:rgba(34,197,94,.2);color:#22c55e;border:1px solid rgba(34,197,94,.3)">BAJO</span></div>
+        <div class="zone-progress"><div class="zone-fill" id="zf-norte" style="width:15%;background:#22c55e"></div></div>
+        <div class="zone-sub">Riesgo 15% · Drenaje eficiente · Sin acumulación</div>
+      </div>
+      <div class="zone-card" id="zone-sur">
+        <div class="zone-header"><span class="zone-name">🌊 Zona Sur (Ribera)</span><span class="zone-badge" style="background:rgba(249,115,22,.2);color:#f97316;border:1px solid rgba(249,115,22,.3)">ALTO</span></div>
+        <div class="zone-progress"><div class="zone-fill" id="zf-sur" style="width:70%;background:#f97316"></div></div>
+        <div class="zone-sub">Riesgo 70% · Próxima a río · Bajo terreno</div>
+      </div>
+      <div class="zone-card" id="zone-este">
+        <div class="zone-header"><span class="zone-name">🏘️ Zona Este</span><span class="zone-badge" style="background:rgba(234,179,8,.2);color:#eab308;border:1px solid rgba(234,179,8,.3)">MEDIO</span></div>
+        <div class="zone-progress"><div class="zone-fill" id="zf-este" style="width:45%;background:#eab308"></div></div>
+        <div class="zone-sub">Riesgo 45% · Pendiente moderada</div>
+      </div>
+      <div class="zone-card" id="zone-oeste">
+        <div class="zone-header"><span class="zone-name">🌳 Zona Oeste</span><span class="zone-badge" style="background:rgba(34,197,94,.2);color:#22c55e;border:1px solid rgba(34,197,94,.3)">BAJO</span></div>
+        <div class="zone-progress"><div class="zone-fill" id="zf-oeste" style="width:20%;background:#22c55e"></div></div>
+        <div class="zone-sub">Riesgo 20% · Parques · Buena absorción</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     WATER SIMULATION
+═══════════════════════════════════════════════════════════ -->
+<section id="water-sim" style="background:rgba(14,165,233,.02);">
+  <div class="section-label">Simulación Física</div>
+  <h2 class="section-title">Nivel del <span class="gradient-text">Agua en Tiempo Real</span></h2>
+  <div class="glow-line"></div>
+  <div class="water-layout">
+    <div style="display:flex;flex-direction:column;align-items:center">
+      <div class="water-tank" id="water-tank">
+        <div class="water-label">SENSOR DE NIVEL</div>
+        <div class="water-fill" id="water-fill" style="height:35%"></div>
+        <div class="water-level-line" id="projected-line" style="bottom:65%"><span class="water-level-label">Nivel proyectado</span></div>
+        <div class="water-markers">
+          <div class="water-marker">100</div>
+          <div class="water-marker">80</div>
+          <div class="water-marker">60</div>
+          <div class="water-marker">40</div>
+          <div class="water-marker">20</div>
+          <div class="water-marker">0</div>
+        </div>
+      </div>
+      <div style="margin-top:16px;display:flex;gap:16px;font-size:12px">
+        <span style="color:#38bdf8">█ Nivel actual</span>
+        <span style="color:#ef4444">— Nivel proyectado</span>
+      </div>
+    </div>
+    <div class="water-stats">
+      <div class="water-stat"><div class="ws-label">Nivel Actual</div><div class="ws-val" id="ws-current">35 cm</div><div class="ws-sub">Lectura del sensor físico</div></div>
+      <div class="water-stat"><div class="ws-label">Nivel Proyectado (2h)</div><div class="ws-val" id="ws-projected" style="color:#ef4444">65 cm</div><div class="ws-sub">Modelo de predicción SPATI</div></div>
+      <div class="water-stat"><div class="ws-label">Tasa de Subida</div><div class="ws-val" id="ws-rate" style="color:#f97316">+1.2 cm/min</div><div class="ws-sub">Promedio últimos 30 minutos</div></div>
+      <div class="water-stat"><div class="ws-label">Umbral de Desborde</div><div class="ws-val" style="color:#ef4444">85 cm</div><div class="ws-sub">Altura crítica del canal</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     SATELLITE CARDS
+═══════════════════════════════════════════════════════════ -->
+<section id="satelite">
+  <div class="section-label">Fuentes de Datos</div>
+  <h2 class="section-title">Datos <span class="gradient-text">Satelitales</span> en Vivo</h2>
+  <div class="glow-line"></div>
+  <div class="sat-grid">
+    <div class="sat-card"><span class="sat-icon">🌾</span><span class="sat-val" id="sat-1">0.82</span><span class="sat-name">Humedad Suelo<br>NASA POWER</span><div class="sat-bar"><div class="sat-fill" style="width:82%"></div></div><div class="sat-source">GWETPROF · MERRA-2</div></div>
+    <div class="sat-card"><span class="sat-icon">💧</span><span class="sat-val" id="sat-2">3.2 m</span><span class="sat-name">Nivel Hídrico<br>Estimado</span><div class="sat-bar"><div class="sat-fill" style="width:40%"></div></div><div class="sat-source">Open-Meteo · GFS</div></div>
+    <div class="sat-card"><span class="sat-icon">⛰️</span><span class="sat-val" id="sat-3">23 m</span><span class="sat-name">Relieve SRTM<br>Elevación</span><div class="sat-bar"><div class="sat-fill" style="width:23%"></div></div><div class="sat-source">Open-Elevation · SRTM 30m</div></div>
+    <div class="sat-card"><span class="sat-icon">☁️</span><span class="sat-val" id="sat-4">47 mm</span><span class="sat-name">Acumulación<br>de Lluvia</span><div class="sat-bar"><div class="sat-fill" style="width:47%"></div></div><div class="sat-source">PRECTOTCORR · NASA</div></div>
+    <div class="sat-card"><span class="sat-icon">🌿</span><span class="sat-val" id="sat-5">0.64</span><span class="sat-name">Índice<br>Vegetación</span><div class="sat-bar"><div class="sat-fill" style="width:64%"></div></div><div class="sat-source">Sentinel-2 · NDVI</div></div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     TIMELINE
+═══════════════════════════════════════════════════════════ -->
+<section id="timeline" style="background:rgba(14,165,233,.02);">
+  <div class="section-label">Proceso de Predicción</div>
+  <h2 class="section-title">De los <span class="gradient-text">Datos</span> a la Alerta</h2>
+  <div class="glow-line"></div>
+  <div class="timeline-track">
+    <div class="tl-particle" style="animation-delay:0s"></div>
+    <div class="tl-particle" style="animation-delay:1.3s"></div>
+    <div class="tl-particle" style="animation-delay:2.7s"></div>
+    <div class="tl-item"><div class="tl-node">🛰️</div><div><div class="tl-num">01</div><div class="tl-title">Captura</div><div class="tl-desc">Satélites + sensores</div></div></div>
+    <div class="tl-item"><div class="tl-node">⚡</div><div><div class="tl-num">02</div><div class="tl-title">Ingesta</div><div class="tl-desc">APIs en tiempo real</div></div></div>
+    <div class="tl-item"><div class="tl-node">🔬</div><div><div class="tl-num">03</div><div class="tl-title">Features</div><div class="tl-desc">FFT + Wavelet + PCA</div></div></div>
+    <div class="tl-item"><div class="tl-node">🤖</div><div><div class="tl-num">04</div><div class="tl-title">Inferencia</div><div class="tl-desc">Ensemble 5 modelos</div></div></div>
+    <div class="tl-item"><div class="tl-node">📊</div><div><div class="tl-num">05</div><div class="tl-title">Monte Carlo</div><div class="tl-desc">1000 simulaciones</div></div></div>
+    <div class="tl-item"><div class="tl-node">🎯</div><div><div class="tl-num">06</div><div class="tl-title">Predicción</div><div class="tl-desc">Riesgo + IC 95%</div></div></div>
+    <div class="tl-item"><div class="tl-node">🚨</div><div><div class="tl-num">07</div><div class="tl-title">Alerta</div><div class="tl-desc">Notificación masiva</div></div></div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     ALERTS
+═══════════════════════════════════════════════════════════ -->
+<section id="alertas">
+  <div class="section-label">Sistema de Alertas</div>
+  <h2 class="section-title">Central de <span class="gradient-text">Alertas Tempranas</span></h2>
+  <div class="glow-line"></div>
+  <div class="alerts-layout">
+    <div class="alert-card alert-verde">
+      <div class="alert-badge-wrap"><span class="abadge" style="background:rgba(34,197,94,.2);color:#22c55e;border:1px solid rgba(34,197,94,.3)">● ACTIVO</span></div>
+      <div class="alert-level" style="color:#22c55e">🟢 ALERTA VERDE</div>
+      <div class="alert-desc">Sistema en condición normal. Monitoreo rutinario activo. No se detectan amenazas inmediatas en ninguna zona.</div>
+      <div class="alert-conditions">
+        <div class="alert-cond">Probabilidad de inundación: &lt; 25%</div>
+        <div class="alert-cond">Humedad del suelo: Normal</div>
+        <div class="alert-cond">Lluvia proyectada: Leve</div>
+      </div>
+      <div class="alert-meter"><div class="alert-meter-fill" style="width:20%;background:#22c55e;box-shadow:0 0 8px #22c55e"></div></div>
+    </div>
+    <div class="alert-card alert-amarilla">
+      <div class="alert-badge-wrap"><span class="abadge" style="background:rgba(234,179,8,.2);color:#eab308;border:1px solid rgba(234,179,8,.3)">⚡ PRECAUCIÓN</span></div>
+      <div class="alert-level" style="color:#eab308">🟡 ALERTA AMARILLA</div>
+      <div class="alert-desc">Condiciones de lluvia intensa detectadas. Se recomienda preparación preventiva y monitoreo aumentado de zonas bajas.</div>
+      <div class="alert-conditions">
+        <div class="alert-cond">Probabilidad de inundación: 25 – 49%</div>
+        <div class="alert-cond">Suelo húmedo en zona sur</div>
+        <div class="alert-cond">Lluvia estimada: &gt; 30mm/h</div>
+      </div>
+      <div class="alert-meter"><div class="alert-meter-fill" style="width:45%;background:#eab308;box-shadow:0 0 8px #eab308"></div></div>
+    </div>
+    <div class="alert-card alert-naranja">
+      <div class="alert-badge-wrap"><span class="abadge" style="background:rgba(249,115,22,.2);color:#f97316;border:1px solid rgba(249,115,22,.3)">⚠ PELIGRO</span></div>
+      <div class="alert-level" style="color:#f97316">🟠 ALERTA NARANJA</div>
+      <div class="alert-desc">Crecida rápida detectada por el modelo IA. Evacuar zonas en riesgo. Se activan protocolos de emergencia municipal.</div>
+      <div class="alert-conditions">
+        <div class="alert-cond">Probabilidad de inundación: 50 – 74%</div>
+        <div class="alert-cond">Nivel subiendo &gt; 2cm/min</div>
+        <div class="alert-cond">Trigger hidrológico activo</div>
+      </div>
+      <div class="alert-meter"><div class="alert-meter-fill" style="width:70%;background:#f97316;box-shadow:0 0 8px #f97316"></div></div>
+    </div>
+    <div class="alert-card alert-roja">
+      <div class="alert-badge-wrap"><span class="abadge" style="background:rgba(239,68,68,.2);color:#ef4444;border:1px solid rgba(239,68,68,.3)">🚨 CRÍTICO</span></div>
+      <div class="alert-level" style="color:#ef4444">🔴 ALERTA ROJA</div>
+      <div class="alert-desc">INUNDACIÓN INMINENTE. El P99 del Monte Carlo confirma el evento. Evacuación inmediata obligatoria. Todos los servicios de emergencia activados.</div>
+      <div class="alert-conditions">
+        <div class="alert-cond">Probabilidad de inundación: &gt; 75%</div>
+        <div class="alert-cond">Desborde proyectado: &lt; 15 minutos</div>
+        <div class="alert-cond">Humedad suelo: &gt; 90%</div>
+      </div>
+      <div class="alert-meter"><div class="alert-meter-fill" style="width:95%;background:#ef4444;box-shadow:0 0 12px #ef4444"></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     CHARTS
+═══════════════════════════════════════════════════════════ -->
+<section id="graficos" style="background:rgba(14,165,233,.02);">
+  <div class="section-label">Análisis de Datos</div>
+  <h2 class="section-title">Gráficos en <span class="gradient-text">Tiempo Real</span></h2>
+  <div class="glow-line"></div>
+  <div class="charts-grid">
+    <div class="chart-card">
+      <div class="chart-title">Lluvia Histórica</div>
+      <div class="chart-val" id="cv-rain">-- mm</div>
+      <canvas class="chart-canvas" id="chart-rain"></canvas>
+    </div>
+    <div class="chart-card">
+      <div class="chart-title">Nivel del Agua</div>
+      <div class="chart-val" id="cv-water">-- cm</div>
+      <canvas class="chart-canvas" id="chart-water"></canvas>
+    </div>
+    <div class="chart-card">
+      <div class="chart-title">Predicción IA</div>
+      <div class="chart-val" id="cv-prob">--%</div>
+      <canvas class="chart-canvas" id="chart-prob"></canvas>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     IMPACT
+═══════════════════════════════════════════════════════════ -->
+<section id="impacto">
+  <div class="section-label">Propósito</div>
+  <h2 class="section-title">Impacto <span class="gradient-text">Social</span></h2>
+  <div class="glow-line"></div>
+  <div class="impact-grid">
+    <div class="impact-card"><span class="impact-icon">🛡️</span><span class="impact-num" data-target="10000">0</span><div class="impact-title">Vidas Protegidas</div><div class="impact-desc">Alertas tempranas que permiten evacuar a tiempo y salvar vidas ante eventos de inundación.</div></div>
+    <div class="impact-card"><span class="impact-icon">💰</span><span class="impact-num" data-target="95">0</span><div class="impact-title">% Menos Pérdidas</div><div class="impact-desc">Reducción en daños materiales gracias a la preparación anticipada y coordinación de emergencias.</div></div>
+    <div class="impact-card"><span class="impact-icon">⏰</span><span class="impact-num" data-target="6">0</span><div class="impact-title">Horas de Anticipación</div><div class="impact-desc">El modelo predice eventos con hasta 6 horas de anticipación, dando tiempo para actuar.</div></div>
+    <div class="impact-card"><span class="impact-icon">🌍</span><span class="impact-num" data-target="30">0</span><div class="impact-title">Zonas Monitoreadas</div><div class="impact-desc">Cobertura de múltiples cuencas hidrológicas y zonas de alto riesgo climático.</div></div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     FOOTER
+═══════════════════════════════════════════════════════════ -->
+<footer>
+  <div class="footer-grid">
+    <div class="footer-brand">
+      <div class="logo">SPATI</div>
+      <p>Sistema de Predicción con Alerta Temprana de Inundaciones. Proyecto desarrollado por estudiantes para la prevención y gestión de riesgos climáticos mediante inteligencia artificial.</p>
+      <div class="social-links">
+        <a href="/datos" class="social-link">📊</a>
+        <a href="/explicacion" class="social-link">📖</a>
+        <a href="/simulacion" class="social-link">🌊</a>
+      </div>
+    </div>
+    <div>
+      <div class="footer-heading">Tecnología</div>
+      <div class="footer-links">
+        <a href="#">Core IA (OmniBrain)</a>
+        <a href="#">Ensemble ML</a>
+        <a href="#">Monte Carlo</a>
+        <a href="#">Física Hidrológica</a>
+      </div>
+    </div>
+    <div>
+      <div class="footer-heading">APIs</div>
+      <div class="footer-links">
+        <a href="#">NASA POWER</a>
+        <a href="#">Open-Meteo</a>
+        <a href="#">Open-Elevation</a>
+        <a href="#">Windy API</a>
+      </div>
+    </div>
+    <div>
+      <div class="footer-heading">Páginas</div>
+      <div class="footer-links">
+        <a href="/">Dashboard</a>
+        <a href="/datos">Datos</a>
+        <a href="/explicacion">Metodología</a>
+        <a href="/simulacion">Simulación 3D</a>
+      </div>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <p>© 2026 SPATI · Sistema de Alerta Temprana · República Argentina</p>
+    <div class="footer-tech">
+      <span class="tech-badge">Three.js</span>
+      <span class="tech-badge">Python</span>
+      <span class="tech-badge">Node.js</span>
+      <span class="tech-badge">PostgreSQL</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  CURSOR PERSONALIZADO
+// ═══════════════════════════════════════════════════════════
+const cursor = document.getElementById('cursor');
+const cursorRing = document.getElementById('cursor-ring');
+let cx = 0, cy = 0, rx = 0, ry = 0;
+document.addEventListener('mousemove', e => { cx = e.clientX; cy = e.clientY; cursor.style.left = cx + 'px'; cursor.style.top = cy + 'px'; });
+function animCursor() {
+  rx += (cx - rx) * .12; ry += (cy - ry) * .12;
+  cursorRing.style.left = rx + 'px'; cursorRing.style.top = ry + 'px';
+  requestAnimationFrame(animCursor);
+}
+animCursor();
+document.querySelectorAll('a,button,.dash-card,.sat-card,.zone-card,.impact-card').forEach(el => {
+  el.addEventListener('mouseenter', () => { cursor.style.width='16px'; cursor.style.height='16px'; cursorRing.style.width='52px'; cursorRing.style.height='52px'; cursorRing.style.borderColor='rgba(56,189,248,.8)'; });
+  el.addEventListener('mouseleave', () => { cursor.style.width='10px'; cursor.style.height='10px'; cursorRing.style.width='36px'; cursorRing.style.height='36px'; cursorRing.style.borderColor='rgba(56,189,248,.5)'; });
+});
+
+// ═══════════════════════════════════════════════════════════
+//  BACKGROUND: PARTICLES + STARS + NEBULAE
+// ═══════════════════════════════════════════════════════════
+const bgCanvas = document.getElementById('bg-canvas');
+const bgCtx = bgCanvas.getContext('2d');
+let W, H, particles = [], stars = [], nebulae = [];
+
+function resizeBg() {
+  W = bgCanvas.width = window.innerWidth;
+  H = bgCanvas.height = window.innerHeight;
+}
+resizeBg();
+window.addEventListener('resize', resizeBg);
+
+// Stars
+for (let i = 0; i < 200; i++) {
+  stars.push({ x: Math.random() * 99999, y: Math.random() * 99999, r: Math.random() * 1.5, a: Math.random() });
+}
+// Nebulae
+for (let i = 0; i < 6; i++) {
+  nebulae.push({ x: Math.random(), y: Math.random(), r: 200 + Math.random() * 300, a: 0.03 + Math.random() * 0.05, hue: 200 + Math.random() * 40, vx: (Math.random() - 0.5) * 0.0002, vy: (Math.random() - 0.5) * 0.0002 });
+}
+// Particles
+for (let i = 0; i < 80; i++) {
+  particles.push({ x: Math.random(), y: Math.random(), vx: (Math.random() - 0.5) * 0.0004, vy: (Math.random() - 0.5) * 0.0004, r: Math.random() * 1.5 + 0.5, a: Math.random() * 0.6 + 0.2, hue: 195 + Math.random() * 30 });
+}
+
+let bgFrame = 0;
+function drawBg() {
+  bgCtx.clearRect(0, 0, W, H);
+  bgFrame++;
+  const scrollY = window.scrollY;
+
+  // Nebulae
+  nebulae.forEach(n => {
+    n.x += n.vx; n.y += n.vy;
+    if (n.x < -0.2) n.x = 1.2; if (n.x > 1.2) n.x = -0.2;
+    if (n.y < -0.2) n.y = 1.2; if (n.y > 1.2) n.y = -0.2;
+    const grd = bgCtx.createRadialGradient(n.x * W, n.y * H - scrollY * 0.1, 0, n.x * W, n.y * H - scrollY * 0.1, n.r);
+    grd.addColorStop(0, `hsla(${n.hue},80%,55%,${n.a})`);
+    grd.addColorStop(1, 'transparent');
+    bgCtx.fillStyle = grd;
+    bgCtx.fillRect(0, 0, W, H);
+  });
+
+  // Stars
+  stars.forEach(s => {
+    const alpha = (Math.sin(bgFrame * 0.02 + s.x) * 0.4 + 0.6) * s.a;
+    bgCtx.beginPath();
+    bgCtx.arc((s.x % W + W) % W, (s.y % H + H) % H, s.r, 0, Math.PI * 2);
+    bgCtx.fillStyle = `rgba(200,220,255,${alpha})`;
+    bgCtx.fill();
+  });
+
+  // Particles
+  particles.forEach((p, i) => {
+    p.x += p.vx; p.y += p.vy;
+    if (p.x < 0) p.x = 1; if (p.x > 1) p.x = 0;
+    if (p.y < 0) p.y = 1; if (p.y > 1) p.y = 0;
+    const glow = bgCtx.createRadialGradient(p.x * W, p.y * H, 0, p.x * W, p.y * H, p.r * 8);
+    glow.addColorStop(0, `hsla(${p.hue},90%,65%,${p.a})`);
+    glow.addColorStop(1, 'transparent');
+    bgCtx.fillStyle = glow;
+    bgCtx.fillRect(p.x * W - p.r * 8, p.y * H - p.r * 8, p.r * 16, p.r * 16);
+    bgCtx.beginPath();
+    bgCtx.arc(p.x * W, p.y * H, p.r, 0, Math.PI * 2);
+    bgCtx.fillStyle = `hsla(${p.hue},90%,80%,${p.a})`;
+    bgCtx.fill();
+  });
+
+  // Energy waves
+  const t = bgFrame * 0.008;
+  for (let w = 0; w < 3; w++) {
+    bgCtx.beginPath();
+    bgCtx.moveTo(0, H / 2);
+    for (let x = 0; x <= W; x += 4) {
+      const y = H / 2 + Math.sin(x * 0.005 + t + w * 1.2) * 40 + Math.sin(x * 0.012 + t * 1.3 + w) * 20;
+      bgCtx.lineTo(x, y);
+    }
+    bgCtx.strokeStyle = `rgba(56,189,248,${0.015 - w * 0.004})`;
+    bgCtx.lineWidth = 1.5;
+    bgCtx.stroke();
+  }
+
+  requestAnimationFrame(drawBg);
+}
+drawBg();
+
+// ═══════════════════════════════════════════════════════════
+//  LENIS SMOOTH SCROLL
+// ═══════════════════════════════════════════════════════════
+let lenis;
+try {
+  lenis = new Lenis({ duration: 1.2, easing: t => Math.min(1, 1.001 - Math.pow(2, -10 * t)), smoothWheel: true });
+  function lenisRaf(time) { lenis.raf(time); requestAnimationFrame(lenisRaf); }
+  requestAnimationFrame(lenisRaf);
+} catch(e) {}
+
+// ═══════════════════════════════════════════════════════════
+//  THREE.JS GLOBE
+// ═══════════════════════════════════════════════════════════
+(function initGlobe() {
+  const container = document.getElementById('hero-globe');
+  const canvas = document.getElementById('globe-canvas');
+  const W = container.clientWidth, H = container.clientHeight;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 1000);
+  camera.position.z = 2.8;
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setSize(W, H);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+  // Atmosphere
+  const atmGeo = new THREE.SphereGeometry(1.02, 64, 64);
+  const atmMat = new THREE.MeshPhongMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.06, side: THREE.FrontSide });
+  scene.add(new THREE.Mesh(atmGeo, atmMat));
+
+  // Globe
+  const geoSphere = new THREE.SphereGeometry(1, 64, 64);
+  const matSphere = new THREE.MeshPhongMaterial({
+    color: 0x0a2540, emissive: 0x071a30, specular: 0x38bdf8, shininess: 60,
+    wireframe: false
+  });
+  const globe = new THREE.Mesh(geoSphere, matSphere);
+  scene.add(globe);
+
+  // Wireframe overlay
+  const wireGeo = new THREE.SphereGeometry(1.001, 32, 32);
+  const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.06 });
+  scene.add(new THREE.Mesh(wireGeo, wireMat));
+
+  // Points on globe (cities/sensors)
+  const pointsGroup = new THREE.Group();
+  const dotGeo = new THREE.SphereGeometry(0.012, 8, 8);
+  const hotspots = [
+    [-34.6,-58.4], [-23.5,-46.6], [19.4,-99.1], [48.9,2.3], [51.5,-0.1],
+    [35.7,139.7], [-33.9,151.2], [28.7,77.2], [55.8,37.6], [1.3,103.8],
+    [-1.3,36.8], [6.4,3.4], [31.2,121.5], [-12.0,-77.0], [9.0,38.7]
+  ];
+  hotspots.forEach(([lat, lon]) => {
+    const phi = (90 - lat) * Math.PI / 180;
+    const theta = (lon + 180) * Math.PI / 180;
+    const x = -Math.sin(phi) * Math.cos(theta);
+    const y = Math.cos(phi);
+    const z = Math.sin(phi) * Math.sin(theta);
+    const mat = new THREE.MeshBasicMaterial({ color: Math.random() > 0.7 ? 0xef4444 : 0x38bdf8 });
+    const dot = new THREE.Mesh(dotGeo, mat);
+    dot.position.set(x, y, z);
+    pointsGroup.add(dot);
+  });
+  scene.add(pointsGroup);
+
+  // Rings
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.RingGeometry(1.05 + i * 0.06, 1.06 + i * 0.06, 64);
+    const rm = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.08 - i * 0.02, side: THREE.DoubleSide });
+    const rm2 = new THREE.Mesh(ring, rm);
+    rm2.rotation.x = Math.PI / 2 + i * 0.3;
+    scene.add(rm2);
+  }
+
+  // Lights
+  scene.add(new THREE.AmbientLight(0x203050, 0.6));
+  const sun = new THREE.DirectionalLight(0x38bdf8, 1.2);
+  sun.position.set(5, 3, 5);
+  scene.add(sun);
+  const rim = new THREE.DirectionalLight(0x0ea5e9, 0.5);
+  rim.position.set(-5, -2, -5);
+  scene.add(rim);
+
+  // Orbit dots
+  const orbitGeo = new THREE.SphereGeometry(0.02, 8, 8);
+  const orbitDots = [];
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.MeshBasicMaterial({ color: 0x60a5fa });
+    const d = new THREE.Mesh(orbitGeo, m);
+    orbitDots.push({ mesh: d, speed: 0.4 + i * 0.2, phase: i * Math.PI / 2, tilt: i * 0.4 });
+    scene.add(d);
+  }
+
+  let frame = 0;
+  function animate() {
+    requestAnimationFrame(animate);
+    frame++;
+    globe.rotation.y += 0.0025;
+    pointsGroup.rotation.y += 0.0025;
+    orbitDots.forEach(d => {
+      const a = frame * 0.01 * d.speed + d.phase;
+      d.mesh.position.set(Math.cos(a) * 1.3, Math.sin(a * 0.5 + d.tilt) * 0.4, Math.sin(a) * 1.3);
+    });
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  window.addEventListener('resize', () => {
+    const W2 = container.clientWidth, H2 = container.clientHeight;
+    camera.aspect = W2 / H2;
+    camera.updateProjectionMatrix();
+    renderer.setSize(W2, H2);
+  });
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  NODE NETWORK
+// ═══════════════════════════════════════════════════════════
+(function initNetwork() {
+  const container = document.getElementById('network-container');
+  const svg = document.getElementById('network-svg');
+  const W = container.clientWidth, H = 600;
+  container.style.height = H + 'px';
+
+  const nodes = [
+    { id: 'sat',     icon: '🛰️', label: 'Satélites\nNASA/ESA', x: 0.10, y: 0.15, core: false },
+    { id: 'meteo',   icon: '☁️',  label: 'Open-Meteo\nNWP Models', x: 0.35, y: 0.08, core: false },
+    { id: 'hist',    icon: '🌧️', label: 'Datos\nHistóricos', x: 0.65, y: 0.08, core: false },
+    { id: 'sensor',  icon: '📡', label: 'Sensores\nLocales', x: 0.90, y: 0.15, core: false },
+    { id: 'ia',      icon: '🤖', label: 'SPATI\nAI CORE', x: 0.50, y: 0.50, core: true },
+    { id: 'pred',    icon: '📊', label: 'Predicción\nIA', x: 0.10, y: 0.85, core: false },
+    { id: 'alert',   icon: '🚨', label: 'Alertas\nTempranas', x: 0.35, y: 0.92, core: false },
+    { id: 'ciudad',  icon: '👨', label: 'Ciudadanos\nProtegidos', x: 0.65, y: 0.92, core: false },
+    { id: 'gov',     icon: '🏛️', label: 'Gobierno\nEmergencia', x: 0.90, y: 0.85, core: false },
+  ];
+  const edges = [
+    ['sat','ia'],['meteo','ia'],['hist','ia'],['sensor','ia'],
+    ['ia','pred'],['ia','alert'],['ia','ciudad'],['ia','gov'],
+    ['pred','alert'],['alert','ciudad'],['alert','gov']
+  ];
+
+  // Draw SVG lines
+  const defs = document.createElementNS('http://www.w3.org/2000/svg','defs');
+  defs.innerHTML = `<marker id="arr" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="rgba(56,189,248,.4)"/></marker>`;
+  svg.appendChild(defs);
+
+  const nodeMap = {};
+  nodes.forEach(n => { nodeMap[n.id] = n; });
+  const paths = [];
+  edges.forEach(([a, b]) => {
+    const na = nodeMap[a], nb = nodeMap[b];
+    const x1 = na.x * W, y1 = na.y * H, x2 = nb.x * W, y2 = nb.y * H;
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - 30;
+    const p = document.createElementNS('http://www.w3.org/2000/svg','path');
+    const d = `M${x1},${y1} Q${mx},${my} ${x2},${y2}`;
+    p.setAttribute('d', d);
+    p.setAttribute('fill','none');
+    p.setAttribute('stroke','rgba(56,189,248,.2)');
+    p.setAttribute('stroke-width','1.5');
+    svg.appendChild(p);
+    // Animated particle on path
+    const circle = document.createElementNS('http://www.w3.org/2000/svg','circle');
+    circle.setAttribute('r', '3');
+    circle.setAttribute('fill','#38bdf8');
+    circle.setAttribute('filter','url(#glow)');
+    const anim = document.createElementNS('http://www.w3.org/2000/svg','animateMotion');
+    anim.setAttribute('dur', (2 + Math.random() * 3) + 's');
+    anim.setAttribute('repeatCount','indefinite');
+    anim.setAttribute('begin', (Math.random() * 3) + 's');
+    const mp = document.createElementNS('http://www.w3.org/2000/svg','mpath');
+    p.id = 'p' + Math.random().toString(36).slice(2);
+    mp.setAttribute('href','#' + p.id);
+    anim.appendChild(mp);
+    circle.appendChild(anim);
+    svg.appendChild(circle);
+  });
+
+  // Glow filter
+  const filterEl = document.createElementNS('http://www.w3.org/2000/svg','filter');
+  filterEl.id = 'glow';
+  filterEl.innerHTML = '<feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>';
+  defs.appendChild(filterEl);
+
+  // Draw nodes as HTML divs
+  nodes.forEach(n => {
+    const div = document.createElement('div');
+    div.className = 'node' + (n.core ? ' core' : '');
+    div.style.cssText = `left:${n.x*100}%;top:${n.y*100}%`;
+    div.innerHTML = `<div class="icon">${n.icon}</div><div class="label">${n.label}</div>`;
+    container.appendChild(div);
+
+    // Pulse animation on core
+    if (n.core) {
+      div.style.animation = 'corePulse 2s ease-in-out infinite';
+    }
+  });
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  ORBIT DOTS ON AI CORE (CSS)
+// ═══════════════════════════════════════════════════════════
+(function initOrbits() {
+  const wrapper = document.querySelector('.core-wrapper');
+  for (let i = 0; i < 6; i++) {
+    const dot = document.createElement('div');
+    dot.className = 'orbit-dot';
+    const r = 140 + i * 0; // all on same ring for simplicity
+    const speed = 4 + i * 1.5;
+    const phase = (i / 6) * 360;
+    dot.style.animation = `none`;
+    dot.dataset.r = 140 + (i % 2) * 70;
+    dot.dataset.speed = speed;
+    dot.dataset.phase = phase * Math.PI / 180;
+    dot.dataset.i = i;
+    wrapper.appendChild(dot);
+  }
+  const orbitDots2 = wrapper.querySelectorAll('.orbit-dot');
+  let of = 0;
+  function animOrbits() {
+    of += 0.008;
+    orbitDots2.forEach(d => {
+      const r = parseFloat(d.dataset.r);
+      const s = parseFloat(d.dataset.speed);
+      const phase = parseFloat(d.dataset.phase);
+      const x = Math.cos(of * s * 0.1 + phase) * r;
+      const y = Math.sin(of * s * 0.1 + phase) * r * 0.4;
+      d.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
+      d.style.opacity = 0.4 + Math.sin(of * s + phase) * 0.4;
+    });
+    requestAnimationFrame(animOrbits);
+  }
+  animOrbits();
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  COUNTER ANIMATION
+// ═══════════════════════════════════════════════════════════
+function animateCounter(el, target, suffix = '') {
+  let start = 0;
+  const duration = 2000;
+  const startTime = performance.now();
+  const isFloat = target % 1 !== 0;
+  function update(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const current = Math.floor(eased * target);
+    el.textContent = current.toLocaleString() + suffix;
+    if (progress < 1) requestAnimationFrame(update);
+    else el.textContent = target.toLocaleString() + suffix;
+  }
+  requestAnimationFrame(update);
+}
+
+// Trigger counters on scroll
+const counterEls = document.querySelectorAll('[data-target]');
+const counterObs = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      animateCounter(e.target, parseInt(e.target.dataset.target));
+      counterObs.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.5 });
+counterEls.forEach(el => counterObs.observe(el));
+
+// ═══════════════════════════════════════════════════════════
+//  DASHBOARD SIMULATION
+// ═══════════════════════════════════════════════════════════
+const scenarios = [
+  { water: 35, rain: 12, hum: 45, temp: 22, wind: 18, risk: 'BAJO', riskPct: 12, flood: 'N/A', tag: '✔ Sin riesgo inmediato' },
+  { water: 52, rain: 38, hum: 68, temp: 19, wind: 32, risk: 'MEDIO', riskPct: 38, flood: '> 2 horas', tag: '⚡ Monitoreo aumentado' },
+  { water: 67, rain: 75, hum: 84, temp: 17, wind: 55, risk: 'ALTO', riskPct: 65, flood: '~45 min', tag: '⚠ Alerta activada' },
+  { water: 79, rain: 120, hum: 94, temp: 16, wind: 72, risk: 'CRÍTICO', riskPct: 91, flood: '< 15 min', tag: '🚨 Evacuación inmediata' },
+];
+let scIdx = 0;
+
+function updateDashboard() {
+  scIdx = (scIdx + 1) % scenarios.length;
+  const s = scenarios[scIdx];
+  const colors = { BAJO: '#22c55e', MEDIO: '#eab308', ALTO: '#f97316', CRITICO: '#ef4444' };
+  const c = colors[s.risk] || '#22c55e';
+
+  document.getElementById('m-water').textContent = s.water;
+  document.getElementById('b-water').style.width = (s.water / 100 * 100) + '%';
+  document.getElementById('m-rain').textContent = s.rain;
+  document.getElementById('b-rain').style.width = Math.min(s.rain, 100) + '%';
+  document.getElementById('m-hum').textContent = s.hum;
+  document.getElementById('b-hum').style.width = s.hum + '%';
+  document.getElementById('b-hum').style.background = s.hum > 80 ? 'linear-gradient(90deg,#f97316,#ef4444)' : 'linear-gradient(90deg,var(--blue),var(--sky))';
+  document.getElementById('m-temp').textContent = s.temp;
+  document.getElementById('b-temp').style.width = (s.temp / 40 * 100) + '%';
+  document.getElementById('m-wind').textContent = s.wind;
+  document.getElementById('b-wind').style.width = Math.min(s.wind, 100) + '%';
+  document.getElementById('m-risk').textContent = s.risk;
+  document.getElementById('m-risk').style.color = c;
+  document.getElementById('b-risk').style.width = s.riskPct + '%';
+  document.getElementById('b-risk').style.background = `linear-gradient(90deg,${c},#38bdf8)`;
+  document.getElementById('t-risk').textContent = s.tag;
+  document.getElementById('t-risk').className = 'metric-trend' + (s.risk === 'CRITICO' ? ' danger' : s.risk === 'ALTO' ? ' warn' : '');
+
+  // Update water sim
+  document.getElementById('water-fill').style.height = s.water + '%';
+  document.getElementById('projected-line').style.bottom = Math.min(s.water + 30, 95) + '%';
+  document.getElementById('ws-current').textContent = s.water + ' cm';
+  document.getElementById('ws-projected').textContent = Math.min(s.water + 30, 100) + ' cm';
+  document.getElementById('ws-rate').textContent = '+' + (0.5 + scIdx * 0.4).toFixed(1) + ' cm/min';
+
+  // Update probability gauge
+  updateGauge(s.riskPct, c);
+  document.getElementById('pd-flood').textContent = s.flood;
+  document.getElementById('pd-runoff').textContent = (s.rain * 0.6).toFixed(1) + ' mm';
+  document.getElementById('pd-sat').textContent = s.hum.toFixed(1) + ' %';
+  document.getElementById('pd-trigger').textContent = s.hum > 90 ? '⚠️ ACTIVO' : '✔ INACTIVO';
+  document.getElementById('pd-trigger').style.color = s.hum > 90 ? '#ef4444' : '#22c55e';
+  document.getElementById('pd-ci').textContent = `[ ${Math.max(0, s.riskPct - 8)}% — ${Math.min(100, s.riskPct + 8)}% ]`;
+
+  // Update city zones
+  const zoneRisks = { norte: s.riskPct * 0.2, sur: s.riskPct * 0.9, este: s.riskPct * 0.6, oeste: s.riskPct * 0.3 };
+  Object.entries(zoneRisks).forEach(([z, r]) => {
+    const fill = document.getElementById('zf-' + z);
+    if (fill) { fill.style.width = r + '%'; fill.style.background = r > 70 ? '#ef4444' : r > 50 ? '#f97316' : r > 25 ? '#eab308' : '#22c55e'; }
+  });
+
+  // Update charts
+  updateCharts(s);
+  updateSatCards(s);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  PROBABILITY GAUGE
+// ═══════════════════════════════════════════════════════════
+const probCanvas = document.getElementById('prob-canvas');
+const probCtx = probCanvas.getContext('2d');
+let currentProb = 0;
+
+function updateGauge(target, color) {
+  const anim = () => {
+    currentProb += (target - currentProb) * 0.05;
+    drawGauge(currentProb, color);
+    if (Math.abs(currentProb - target) > 0.1) requestAnimationFrame(anim);
+  };
+  requestAnimationFrame(anim);
+}
+
+function drawGauge(prob, color) {
+  const W = 300, H = 300, cx = W/2, cy = H/2, r = 120;
+  probCtx.clearRect(0, 0, W, H);
+
+  // BG ring
+  probCtx.beginPath();
+  probCtx.arc(cx, cy, r, 0.75 * Math.PI, 2.25 * Math.PI);
+  probCtx.strokeStyle = 'rgba(30,58,95,.5)';
+  probCtx.lineWidth = 18;
+  probCtx.lineCap = 'round';
+  probCtx.stroke();
+
+  // Value arc
+  const startA = 0.75 * Math.PI;
+  const endA = startA + (prob / 100) * 1.5 * Math.PI;
+  const grd = probCtx.createLinearGradient(cx - r, cy, cx + r, cy);
+  grd.addColorStop(0, '#38bdf8');
+  grd.addColorStop(1, color);
+  probCtx.beginPath();
+  probCtx.arc(cx, cy, r, startA, endA);
+  probCtx.strokeStyle = grd;
+  probCtx.lineWidth = 18;
+  probCtx.lineCap = 'round';
+  probCtx.shadowColor = color;
+  probCtx.shadowBlur = 20;
+  probCtx.stroke();
+  probCtx.shadowBlur = 0;
+
+  // Tick marks
+  for (let i = 0; i <= 10; i++) {
+    const a = (0.75 + i * 0.15) * Math.PI;
+    const x1 = cx + (r - 28) * Math.cos(a), y1 = cy + (r - 28) * Math.sin(a);
+    const x2 = cx + (r + 2) * Math.cos(a), y2 = cy + (r + 2) * Math.sin(a);
+    probCtx.beginPath();
+    probCtx.moveTo(x1, y1);
+    probCtx.lineTo(x2, y2);
+    probCtx.strokeStyle = 'rgba(56,189,248,.3)';
+    probCtx.lineWidth = 1.5;
+    probCtx.stroke();
+  }
+
+  // Center text
+  document.getElementById('prob-num').textContent = Math.round(prob) + '%';
+  document.getElementById('prob-num').style.color = color;
+}
+drawGauge(0, '#22c55e');
+
+// ═══════════════════════════════════════════════════════════
+//  CITY MAP CANVAS
+// ═══════════════════════════════════════════════════════════
+(function initCityMap() {
+  const canvas = document.getElementById('city-canvas');
+  const ctx = canvas.getContext('2d');
+  const W = 500, H = 500;
+
+  let zones = [
+    { name: 'Norte', cx: W*0.5, cy: H*0.25, rx: W*0.3, ry: H*0.2, risk: 0.15, color: '#22c55e' },
+    { name: 'Sur', cx: W*0.5, cy: H*0.75, rx: W*0.35, ry: H*0.2, risk: 0.70, color: '#f97316' },
+    { name: 'Este', cx: W*0.78, cy: H*0.5, rx: W*0.18, ry: H*0.28, risk: 0.45, color: '#eab308' },
+    { name: 'Oeste', cx: W*0.22, cy: H*0.5, rx: W*0.18, ry: H*0.28, risk: 0.20, color: '#22c55e' },
+  ];
+
+  let frame = 0;
+  function drawCity() {
+    frame++;
+    ctx.clearRect(0, 0, W, H);
+
+    // Background
+    ctx.fillStyle = '#060d1a';
+    ctx.fillRect(0, 0, W, H);
+
+    // Grid
+    ctx.strokeStyle = 'rgba(56,189,248,.05)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+    // River
+    ctx.beginPath();
+    ctx.moveTo(0, H*0.5 + 20);
+    for (let x = 0; x <= W; x += 10) {
+      const y = H*0.5 + 20 + Math.sin(x*0.03 + frame*0.02) * 15;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H*0.5 + 60); ctx.lineTo(0, H*0.5 + 60); ctx.closePath();
+    ctx.fillStyle = `rgba(14,165,233,${0.2 + Math.sin(frame*0.03)*0.05})`;
+    ctx.fill();
+
+    // Zones
+    zones.forEach((z, i) => {
+      const pulse = Math.sin(frame * 0.04 + i * 1.2) * 0.15 + 0.85;
+      const grd = ctx.createRadialGradient(z.cx, z.cy, 0, z.cx, z.cy, Math.max(z.rx, z.ry));
+      grd.addColorStop(0, z.color + 'AA');
+      grd.addColorStop(0.6, z.color + '40');
+      grd.addColorStop(1, 'transparent');
+      ctx.save();
+      ctx.translate(z.cx, z.cy);
+      ctx.scale(z.rx * pulse / Math.max(z.rx,z.ry), z.ry * pulse / Math.max(z.rx,z.ry));
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(z.rx, z.ry), 0, Math.PI * 2);
+      ctx.fillStyle = grd;
+      ctx.fill();
+      ctx.restore();
+
+      // Border
+      ctx.save();
+      ctx.translate(z.cx, z.cy);
+      ctx.scale(z.rx / Math.max(z.rx,z.ry), z.ry / Math.max(z.rx,z.ry));
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(z.rx, z.ry) * 0.95, 0, Math.PI * 2);
+      ctx.strokeStyle = z.color + '60';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+
+      // Label
+      ctx.font = 'bold 12px Orbitron';
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.fillText('ZONA ' + z.name.toUpperCase(), z.cx, z.cy - 8);
+      ctx.font = '10px Inter';
+      ctx.fillStyle = z.color;
+      ctx.fillText(Math.round(z.risk * 100) + '% riesgo', z.cx, z.cy + 8);
+
+      // Pulsing ring
+      if (z.risk > 0.5) {
+        const ringR = (frame % 80) / 80;
+        ctx.save();
+        ctx.translate(z.cx, z.cy);
+        ctx.scale(z.rx / Math.max(z.rx,z.ry), z.ry / Math.max(z.rx,z.ry));
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(z.rx, z.ry) * ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = z.color + Math.floor((1 - ringR) * 255).toString(16).padStart(2, '0');
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    // Center cross
+    ctx.strokeStyle = 'rgba(56,189,248,.2)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(W/2-10,H/2); ctx.lineTo(W/2+10,H/2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(W/2,H/2-10); ctx.lineTo(W/2,H/2+10); ctx.stroke();
+
+    requestAnimationFrame(drawCity);
+  }
+  drawCity();
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  CHART.JS CHARTS
+// ═══════════════════════════════════════════════════════════
+const chartDefaults = {
+  responsive: true, maintainAspectRatio: false, animation: { duration: 400 },
+  plugins: { legend: { display: false } },
+  scales: {
+    x: { ticks: { color: '#475569', maxTicksLimit: 6 }, grid: { color: '#1e3a5f' } },
+    y: { ticks: { color: '#60a5fa' }, grid: { color: '#1e3a5f' }, beginAtZero: true }
+  }
+};
+const labels = Array.from({length:24}, (_,i) => i + ':00');
+
+const chartRainCtx = document.getElementById('chart-rain').getContext('2d');
+const rainData = labels.map(() => Math.random() * 80);
+const chartRain = new Chart(chartRainCtx, {
+  type: 'bar',
+  data: { labels, datasets: [{ data: rainData, backgroundColor: 'rgba(56,189,248,.3)', borderColor: '#38bdf8', borderWidth: 1, borderRadius: 2 }] },
+  options: { ...chartDefaults }
+});
+
+const chartWaterCtx = document.getElementById('chart-water').getContext('2d');
+const waterData = labels.map((_, i) => 20 + i * 1.5 + Math.sin(i * 0.5) * 8);
+const chartWaterLine = new Chart(chartWaterCtx, {
+  type: 'line',
+  data: { labels, datasets: [{ data: waterData, borderColor: '#0ea5e9', backgroundColor: 'rgba(14,165,233,.1)', fill: true, tension: 0.4, borderWidth: 2, pointRadius: 0 }] },
+  options: { ...chartDefaults }
+});
+
+const chartProbCtx = document.getElementById('chart-prob').getContext('2d');
+const probData = labels.map(() => Math.random() * 60);
+const chartProbLine = new Chart(chartProbCtx, {
+  type: 'line',
+  data: { labels, datasets: [{ data: probData, borderColor: '#60a5fa', backgroundColor: 'rgba(96,165,250,.1)', fill: true, tension: 0.4, borderWidth: 2, pointRadius: 0 }] },
+  options: { ...chartDefaults }
+});
+
+function updateCharts(s) {
+  rainData.shift(); rainData.push(s.rain / 3 + Math.random() * 10);
+  chartRain.data.datasets[0].data = [...rainData];
+  chartRain.update('quiet');
+
+  waterData.shift(); waterData.push(s.water);
+  chartWaterLine.data.datasets[0].data = [...waterData];
+  chartWaterLine.update('quiet');
+
+  probData.shift(); probData.push(s.riskPct);
+  chartProbLine.data.datasets[0].data = [...probData];
+  chartProbLine.update('quiet');
+
+  const now = new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'});
+  document.getElementById('cv-rain').textContent = s.rain + ' mm';
+  document.getElementById('cv-water').textContent = s.water + ' cm';
+  document.getElementById('cv-prob').textContent = s.riskPct + '%';
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SATELLITE CARD UPDATES
+// ═══════════════════════════════════════════════════════════
+function updateSatCards(s) {
+  const vals = [
+    (0.3 + s.hum / 100 * 0.7).toFixed(2),
+    (s.water / 100 * 8).toFixed(1) + ' m',
+    (15 + Math.random() * 30).toFixed(0) + ' m',
+    s.rain.toFixed(0) + ' mm',
+    (0.3 + (100 - s.hum) / 200).toFixed(2)
+  ];
+  for (let i = 1; i <= 5; i++) {
+    const el = document.getElementById('sat-' + i);
+    if (el) el.textContent = vals[i-1];
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  GSAP SCROLL ANIMATIONS
+// ═══════════════════════════════════════════════════════════
+gsap.registerPlugin(ScrollTrigger);
+gsap.from('#hero-badge', { opacity: 0, y: -20, duration: 0.8, delay: 0.3 });
+gsap.from('.hero-title', { opacity: 0, y: 40, duration: 1, delay: 0.5 });
+gsap.from('.hero-subtitle', { opacity: 0, y: 20, duration: 0.8, delay: 0.8 });
+gsap.from('.hero-desc', { opacity: 0, y: 20, duration: 0.8, delay: 1.0 });
+gsap.from('.hero-btns', { opacity: 0, y: 20, duration: 0.8, delay: 1.2 });
+gsap.from('#hero-globe', { opacity: 0, scale: 0.8, duration: 1.2, delay: 0.6, ease: 'back.out(1.2)' });
+
+const animSections = ['#como-funciona','#ai-core','#dashboard-sim','#flood-prob','#mapa-ciudad','#water-sim','#satelite','#timeline','#alertas','#graficos','#impacto'];
+animSections.forEach(s => {
+  gsap.from(s + ' .section-label', { opacity: 0, x: -30, duration: 0.6, scrollTrigger: { trigger: s, start: 'top 80%' } });
+  gsap.from(s + ' .section-title', { opacity: 0, y: 30, duration: 0.8, delay: 0.1, scrollTrigger: { trigger: s, start: 'top 80%' } });
+});
+
+gsap.from('.dash-card', { opacity: 0, y: 40, stagger: 0.1, duration: 0.6, scrollTrigger: { trigger: '#dashboard-sim', start: 'top 70%' } });
+gsap.from('.sat-card',  { opacity: 0, y: 40, scale: 0.9, stagger: 0.1, duration: 0.5, scrollTrigger: { trigger: '#satelite', start: 'top 70%' } });
+gsap.from('.impact-card', { opacity: 0, y: 50, stagger: 0.15, duration: 0.6, scrollTrigger: { trigger: '#impacto', start: 'top 70%' } });
+gsap.from('.alert-card', { opacity: 0, scale: 0.95, stagger: 0.15, duration: 0.6, scrollTrigger: { trigger: '#alertas', start: 'top 70%' } });
+gsap.from('.tl-item', { opacity: 0, y: 30, stagger: 0.12, duration: 0.5, scrollTrigger: { trigger: '#timeline', start: 'top 70%' } });
+
+// ═══════════════════════════════════════════════════════════
+//  NAV SCROLL EFFECT
+// ═══════════════════════════════════════════════════════════
+window.addEventListener('scroll', () => {
+  const nav = document.getElementById('navbar');
+  nav.style.background = window.scrollY > 50 ? 'rgba(2,6,23,.95)' : 'rgba(2,6,23,.7)';
+  nav.style.borderBottomColor = window.scrollY > 50 ? 'rgba(56,189,248,.2)' : 'rgba(56,189,248,.1)';
+});
+
+// ═══════════════════════════════════════════════════════════
+//  SIMULATION TICKER
+// ═══════════════════════════════════════════════════════════
+// Initialize immediately
+const initial = scenarios[0];
+document.getElementById('m-water').textContent = initial.water;
+document.getElementById('b-water').style.width = initial.water + '%';
+document.getElementById('m-rain').textContent = initial.rain;
+document.getElementById('b-rain').style.width = initial.rain + '%';
+document.getElementById('m-hum').textContent = initial.hum;
+document.getElementById('b-hum').style.width = initial.hum + '%';
+document.getElementById('m-temp').textContent = initial.temp;
+document.getElementById('b-temp').style.width = (initial.temp / 40 * 100) + '%';
+document.getElementById('m-wind').textContent = initial.wind;
+document.getElementById('b-wind').style.width = (initial.wind) + '%';
+document.getElementById('m-risk').textContent = initial.risk;
+document.getElementById('t-risk').textContent = initial.tag;
+document.getElementById('water-fill').style.height = initial.water + '%';
+document.getElementById('ws-current').textContent = initial.water + ' cm';
+document.getElementById('ws-projected').textContent = (initial.water + 30) + ' cm';
+updateGauge(initial.riskPct, '#22c55e');
+document.getElementById('pd-flood').textContent = initial.flood;
+document.getElementById('pd-runoff').textContent = '7.2 mm';
+document.getElementById('pd-sat').textContent = '45.0 %';
+
+// Cycle scenarios every 5 seconds
+setInterval(updateDashboard, 5000);
+
+// ═══════════════════════════════════════════════════════════
+//  SATELLITE BAR ANIMATION ON LOAD
+// ═══════════════════════════════════════════════════════════
+window.addEventListener('load', () => {
+  const fills = document.querySelectorAll('.sat-fill');
+  fills.forEach((f, i) => {
+    const w = f.closest('.sat-card')?.querySelector('.sat-fill')?.style.width || '0%';
+    setTimeout(() => { f.style.width = w || (30 + i * 15) + '%'; }, 500 + i * 100);
+  });
+});
+</script>
+</body>
+</html>

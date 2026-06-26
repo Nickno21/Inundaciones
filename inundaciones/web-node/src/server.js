@@ -15,8 +15,19 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
-app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
+
+// ─── Rutas de páginas ────────────────────────────────────────────────────
+// Landing page = página principal
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'landing.html'));
+});
+app.get('/dashboard', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// Archivos estáticos (después de las rutas explícitas)
+app.use(express.static(path.join(__dirname, 'public')));
 
 // ─── Estado de conexión Microbit ───────────────────────────────────────────
 let microbitConnected = false;
