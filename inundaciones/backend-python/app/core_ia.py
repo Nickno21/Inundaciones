@@ -48,8 +48,52 @@ tf.get_logger().setLevel('ERROR')
 
 DB_URL = os.getenv("DB_URL", "sqlite+aiosqlite:///./data/core_ia_massive.db")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-LATITUDE  = float(os.getenv("LATITUDE",  "-34.6037"))
-LONGITUDE = float(os.getenv("LONGITUDE", "-58.3816"))
+# ── Caballito Norte, CABA, Argentina — sensor en azotea de edificio ──────
+LATITUDE   = float(os.getenv("LATITUDE",  "-34.6197"))
+LONGITUDE  = float(os.getenv("LONGITUDE", "-58.4345"))
+LOCATION_NAME = "Caballito Norte, CABA, Argentina"
+SENSOR_ELEV_M = float(os.getenv("SENSOR_ELEVATION_M", "50.0"))   # ~50m snm + edificio
+
+# ── Importar módulos SPATI adicionales ───────────────────────────────────
+try:
+    import thermal_gpu_manager as _tgm
+    _TGM_OK = True
+except ImportError:
+    _TGM_OK = False
+
+try:
+    from public_api import router as _public_router
+    _PUBLIC_API_OK = True
+except ImportError:
+    _PUBLIC_API_OK = False
+
+try:
+    import flood_seed_data as _fsd
+    _FSD_OK = True
+except ImportError:
+    _FSD_OK = False
+
+try:
+    import redis_preloader as _rpl
+    _RPL_OK = True
+except ImportError:
+    _RPL_OK = False
+
+# ── Maximizar CPU/GPU desde inicio ───────────────────────────────────────
+if _TGM_OK:
+    _tgm.maximize_cpu()
+    _tgm.maximize_gpu()
+else:
+    torch.set_num_threads(os.cpu_count() or 4)
+
+# ── Torch performance flags ───────────────────────────────────────────────
+torch.backends.cudnn.benchmark     = True
+torch.backends.cudnn.deterministic = False
+if torch.cuda.is_available():
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32       = True
+
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 engine = create_async_engine(DB_URL, echo=False)
 SessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -827,8 +871,151 @@ def log_train(msg: str, level: str = "INFO"):
     print(f"[TrainLog][{level}] {msg}")
 
 brain = OmniMasterBrain()
-app = FastAPI(title="Core AI Flood Engine - Physics Informed", version="10.0.0")
+app = FastAPI(
+    title="SPATI Core AI — Caballito Norte",
+    version="11.0.0",
+    description="Sistema de Predicción con Alerta Temprana de Inundaciones · Caballito Norte, CABA"
+)
 redis_client = None
+
+# ── API Pública (si está disponible) ─────────────────────────────────────
+if _PUBLIC_API_OK:
+    app.include_router(_public_router)
+
+# ── Estado global de modo lluvia ─────────────────────────────────────────
+_rain_mode: bool = False           # True cuando llueve actualmente
+_rain_mode_threshold_mm: float = 2.0  # mm/h para activar modo lluvia
+_auto_train_enabled: bool = True   # control de auto-entrenamiento
+
+def _detect_rain_mode(lluvia_mm: float) -> bool:
+    """Activa el modo lluvia si la precipitación supera el umbral."""
+    global _rain_mode
+    _rain_mode = lluvia_mm >= _rain_mode_threshold_mm
+    return _rain_mode
+
+# ── Filtro de datos imposibles ─────────────────────────────────────────
+PHYSICAL_BOUNDS = {
+    "lluvia_mm"      : (0.0,   500.0),   # máx físico observado en CABA ~300mm
+    "humedad_suelo_1": (0.0,   100.0),
+    "humedad_suelo_2": (0.0,   100.0),
+    "humedad_suelo_3": (0.0,   100.0),
+    "nivel_vaso"     : (0.0,   200.0),   # cm
+    "presion_atm"    : (870.0, 1085.0),  # hPa  (rango global absoluto)
+    "viento_vel"     : (0.0,   200.0),   # km/h (máx tornado F2)
+    "viento_dir"     : (0.0,   360.0),
+    "smap_moisture"  : (0.0,   1.0),
+    "ndwi_index"     : (-1.0,  1.0),
+    "runoff_mm"      : (0.0,   500.0),
+    "infiltration_mm": (0.0,   500.0),
+    "saturation_index": (0.0,  1.0),
+    "hydro_risk"     : (0.0,   1.0),
+}
+
+def filter_impossible_data(data: dict) -> tuple[dict, list[str]]:
+    """
+    Filtra valores físicamente imposibles o sospechosos.
+    Retorna (datos_limpios, lista_de_advertencias).
+    Los valores fuera de rango son descartados (None) y se registra la advertencia.
+    """
+    cleaned = dict(data)
+    warnings_list = []
+    for field, (lo, hi) in PHYSICAL_BOUNDS.items():
+        val = cleaned.get(field)
+        if val is None:
+            continue
+        try:
+            val = float(val)
+        except (TypeError, ValueError):
+            cleaned[field] = None
+            warnings_list.append(f"{field}: no numérico (descartado)")
+            continue
+        if not (lo <= val <= hi):
+            warnings_list.append(f"{field}={val:.3g} fuera de rango [{lo},{hi}] → descartado")
+            cleaned[field] = None
+        else:
+            cleaned[field] = val
+
+    # Coherencia cruzada adicional: runoff no puede superar lluvia
+    if cleaned.get("runoff_mm") and cleaned.get("lluvia_mm"):
+        if cleaned["runoff_mm"] > cleaned["lluvia_mm"] * 1.05:
+            warnings_list.append(f"runoff={cleaned['runoff_mm']:.2f} > lluvia={cleaned['lluvia_mm']:.2f} → recalculando")
+            cleaned["runoff_mm"] = cleaned["lluvia_mm"] * 0.8
+
+    return cleaned, warnings_list
+
+# ── Auto-entrenamiento continuo con escenarios hipotéticos ──────────────
+_hypothetical_queue: list[dict] = []
+
+async def _auto_train_loop():
+    """
+    Loop de auto-entrenamiento continuo que:
+    1. Monitorea temperatura → descansa si es necesario
+    2. En modo lluvia → NO entrena, solo predice
+    3. Genera escenarios hipotéticos y re-entrena incrementalmente
+    4. Prioriza todo el poder de CPU/GPU al entrenamiento
+    """
+    global _auto_train_enabled
+    await asyncio.sleep(30)   # dar tiempo al primer entrenamiento
+
+    while True:
+        try:
+            # ── Descanso térmico ──────────────────────────────────────
+            if _TGM_OK:
+                await _tgm.async_wait_if_resting()
+                intensity = _tgm.get_training_intensity()
+                if intensity < 0.1:
+                    await asyncio.sleep(10)
+                    continue
+            else:
+                intensity = 1.0
+
+            # ── Modo lluvia: solo predicción ──────────────────────────
+            if _rain_mode:
+                log_train("[AutoTrain] MODO LLUVIA activo → solo predicción en tiempo real", "INFO")
+                await asyncio.sleep(60)
+                continue
+
+            if not _auto_train_enabled or not _brain_trained:
+                await asyncio.sleep(20)
+                continue
+
+            # ── Generar escenarios hipotéticos para refuerzo ──────────
+            if _FSD_OK:
+                n_hyp = max(50, int(200 * intensity))
+                hypotheticals = _fsd.generate_hypothetical_extremes(n=n_hyp)
+                hyp_df = pd.DataFrame(hypotheticals)
+
+                # Columnas requeridas por el modelo
+                feature_cols = [
+                    "lluvia_mm","humedad_suelo_1","humedad_suelo_2","humedad_suelo_3",
+                    "nivel_vaso","presion_atm","viento_vel","viento_dir",
+                    "smap_moisture","ndwi_index","runoff_mm","infiltration_mm",
+                    "saturation_index"
+                ]
+                available = [c for c in feature_cols if c in hyp_df.columns]
+                if available and len(hyp_df) > 10:
+                    try:
+                        # Re-entrenamiento incremental del ensemble de árboles
+                        X_hyp = hyp_df[available].fillna(0).values
+                        y_hyp = hyp_df["hydro_risk"].fillna(0).values
+                        if hasattr(brain, "scaler_X") and brain.scaler_X is not None:
+                            X_sc = brain.scaler_X.transform(X_hyp[:, :brain.scaler_X.n_features_in_])
+                            # Warm-start: actualizar pesos del ensemble de árboles
+                            if hasattr(brain, "tree_ensemble") and brain.tree_ensemble is not None:
+                                brain.tree_ensemble.fit_incremental(X_sc, y_hyp)
+                                log_train(f"[AutoTrain] Re-entrenamiento con {n_hyp} escenarios hipotéticos (intensidad={intensity:.2f})", "OK")
+                    except Exception as e:
+                        log_train(f"[AutoTrain] Re-entrenamiento hipotético: {e}", "WARN")
+
+            # ── Intervalo dinámico según temperatura ─────────────────
+            interval = max(60.0, 300.0 * (1.0 - intensity))
+            await asyncio.sleep(interval)
+
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            log_train(f"[AutoTrain] Error en loop: {e}", "ERROR")
+            await asyncio.sleep(60)
 
 @app.on_event("startup")
 async def startup_event():
@@ -836,11 +1023,48 @@ async def startup_event():
     redis_client = redis.from_url(REDIS_URL, decode_responses=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    log_train("Core IA iniciando — preparando entorno de entrenamiento...", "INFO")
+
+    log_train(f"=== SPATI Core IA v11.0 — {LOCATION_NAME} ===", "INFO")
+    log_train(f"Sensor en azotea: lat={LATITUDE}, lon={LONGITUDE}, elev={SENSOR_ELEV_M}m", "INFO")
+    log_train(f"Dispositivo de cómputo: {DEVICE}", "INFO")
+    if _TGM_OK:
+        st = _tgm.get_state()
+        log_train(f"Hardware: {st['n_cpus']} CPUs | CUDA={st['cuda_ok']} | {st['n_gpus']} GPUs", "INFO")
+
+    # ── 1. Sembrar base de datos masiva (si es necesario) ─────────────
+    if _FSD_OK:
+        try:
+            inserted = await _fsd.seed_database(force=False)
+            if inserted > 0:
+                log_train(f"[FloodSeed] {inserted:,} escenarios de Caballito Norte sembrados en DB", "OK")
+        except Exception as e:
+            log_train(f"[FloodSeed] Error: {e}", "WARN")
+
+    # ── 2. Precargar Redis desde DB ───────────────────────────────────
+    if _RPL_OK:
+        try:
+            await _rpl.preload_all(force=False)
+            log_train("[RedisPreloader] Redis precargado con estadísticas de referencia", "OK")
+        except Exception as e:
+            log_train(f"[RedisPreloader] Error: {e}", "WARN")
+
+    # ── 3. Entrenamiento principal ────────────────────────────────────
+    log_train("Iniciando entrenamiento ensemble principal...", "INFO")
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, brain.full_training_pipeline)
+
+    # ── 4. Marcar en Redis y arrancar auto-training ───────────────────
     await redis_client.set("ai_status", "ONLINE_AND_TRAINED_WITH_PHYSICS")
-    log_train("Redis actualizado. Core IA listo para predicciones en tiempo real.", "SUCCESS")
+    await redis_client.set("location", json.dumps({
+        "name": LOCATION_NAME, "lat": LATITUDE, "lon": LONGITUDE,
+        "elevation_m": SENSOR_ELEV_M, "basin": "Cuenca Maldonado / Vega"
+    }))
+    log_train("Redis actualizado. Lanzando loop de auto-entrenamiento...", "SUCCESS")
+
+    # ── 5. Loop de auto-entrenamiento en background ───────────────────
+    asyncio.create_task(_auto_train_loop())
+
+    log_train("=== SPATI Core IA LISTO — Caballito Norte en línea ===", "SUCCESS")
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -853,21 +1077,43 @@ async def get_db():
 
 @app.post("/ingest", response_model=dict)
 async def ingest_telemetry(data: TelemetryInput, db: AsyncSession = Depends(get_db)):
-    db_item = FloodTelemetry(**data.dict())
+    # ── 1. Filtrar datos físicamente imposibles ───────────────────────────
+    raw_dict = data.dict()
+    cleaned, filter_warnings = filter_impossible_data(raw_dict)
+    if filter_warnings:
+        log_train(f"[DataFilter] {len(filter_warnings)} campos filtrados: {'; '.join(filter_warnings[:3])}", "WARN")
+
+    # ── 2. Detectar modo lluvia ───────────────────────────────────────────
+    lluvia_actual = cleaned.get("lluvia_mm", 0.0) or 0.0
+    rain_active   = _detect_rain_mode(lluvia_actual)
+    if rain_active:
+        await redis_client.set("rain_mode", "1", ex=300)   # TTL 5min, se renueva con cada ingesta
+    else:
+        await redis_client.delete("rain_mode")
+
+    # ── 3. Guardar en DB (con valores limpios) ────────────────────────────
+    clean_input = TelemetryInput(**{k: v for k, v in cleaned.items() if v is not None})
+    db_item = FloodTelemetry(**clean_input.dict())
     db.add(db_item)
     await db.commit()
 
-    await redis_client.lpush("telemetry_buffer", json.dumps(data.dict()))
+    # ── 4. Guardar en buffer Redis ─────────────────────────────────────────
+    await redis_client.lpush("telemetry_buffer", json.dumps(clean_input.dict()))
     await redis_client.ltrim("telemetry_buffer", 0, 999)
+
+    # ── 5. Actualizar buffer reciente en Redis (preloader) ─────────────────
+    if _RPL_OK:
+        asyncio.create_task(_rpl.refresh_recent_buffer())
 
     buffer_data = await redis_client.lrange("telemetry_buffer", 0, 99)
     if len(buffer_data) >= 24:
+        # ── En modo lluvia, priorizar velocidad máxima de predicción ────
         df_raw = pd.DataFrame([json.loads(x) for x in buffer_data][::-1])
         prediction = brain.predict(df_raw)
 
         pred_record = PredictionResult(
             risk_score=prediction['risk_score'],
-            model_version="OmniBrain-v10.0-Physics",
+            model_version="OmniBrain-v11.0-Caballito",
             confidence_interval_lower=prediction['ci_lower'],
             confidence_interval_upper=prediction['ci_upper'],
             anomaly_flag=prediction['anomaly'],
@@ -1230,9 +1476,220 @@ async def health_check():
     return {
         "status": "ok",
         "brain_trained": _brain_trained,
+        "location": LOCATION_NAME,
+        "version": "11.0.0",
         "timestamp": datetime.datetime.utcnow().isoformat()
     }
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  NUEVOS ENDPOINTS — SPATI v11.0
+# ══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/thermal-status")
+async def thermal_status():
+    """Estado térmico del sistema: CPU, GPU, throttling, descanso."""
+    if not _TGM_OK:
+        import psutil
+        cpu_pct = psutil.cpu_percent(interval=0.1)
+        ram = psutil.virtual_memory()
+        return {
+            "ok": True,
+            "thermal_manager": False,
+            "cpu_percent": cpu_pct,
+            "ram_used_pct": ram.percent,
+            "ram_used_gb": round(ram.used / 1e9, 2),
+            "device": str(DEVICE),
+            "torch_threads": torch.get_num_threads(),
+            "cuda_available": torch.cuda.is_available(),
+        }
+    state = _tgm.get_state()
+    return {
+        "ok": True,
+        "thermal_manager": True,
+        "cpu_temp_c":    state["cpu_temp"],
+        "gpu_temp_c":    state["gpu_temp"],
+        "cpu_percent":   state["cpu_pct"],
+        "ram_percent":   state["ram_pct"],
+        "n_cpus":        state["n_cpus"],
+        "n_gpus":        state["n_gpus"],
+        "cuda_ok":       state["cuda_ok"],
+        "gpu_mem_used_mb" : state["gpu_mem_used"],
+        "gpu_mem_total_mb": state["gpu_mem_total"],
+        "throttled":     state["throttled"],
+        "resting":       state["resting"],
+        "intensity":     _tgm.get_training_intensity(),
+        "batch_size":    _tgm.get_optimal_batch_size(64),
+        "thresholds": {
+            "cpu_warn_c": _tgm.CPU_WARN_C,
+            "cpu_crit_c": _tgm.CPU_CRIT_C,
+            "gpu_warn_c": _tgm.GPU_WARN_C,
+            "gpu_crit_c": _tgm.GPU_CRIT_C,
+        },
+    }
+
+@app.get("/rain-mode")
+async def rain_mode_status():
+    """Estado del modo lluvia: cuando llueve, todo el poder se enfoca en predicción."""
+    rm = await redis_client.get("rain_mode") if redis_client else None
+    is_raining = bool(rm) or _rain_mode
+    thresholds = {}
+    if _RPL_OK:
+        thresholds = await _rpl.get_dynamic_thresholds()
+    return {
+        "rain_mode_active"      : is_raining,
+        "rain_threshold_mm"     : _rain_mode_threshold_mm,
+        "auto_train_paused"     : is_raining,
+        "prediction_priority"   : "MAXIMUM" if is_raining else "NORMAL",
+        "dynamic_thresholds"    : thresholds,
+        "location"              : LOCATION_NAME,
+    }
+
+@app.post("/auto-train/toggle")
+async def toggle_auto_train(enabled: bool = True):
+    """Habilita o deshabilita el auto-entrenamiento continuo."""
+    global _auto_train_enabled
+    _auto_train_enabled = enabled
+    log_train(f"[AutoTrain] {'Habilitado' if enabled else 'Deshabilitado'} por solicitud API", "INFO")
+    return {"ok": True, "auto_train_enabled": _auto_train_enabled}
+
+@app.get("/data-filter/bounds")
+async def data_filter_bounds():
+    """Retorna los límites físicos usados para filtrar datos imposibles."""
+    return {
+        "physical_bounds": {k: {"min": v[0], "max": v[1]} for k, v in PHYSICAL_BOUNDS.items()},
+        "location"       : LOCATION_NAME,
+        "basin"          : "Cuenca Maldonado / Vega — Caballito Norte",
+        "note"           : "Valores fuera de estos rangos son descartados automáticamente."
+    }
+
+@app.post("/data-filter/validate")
+async def validate_data(data: TelemetryInput):
+    """Valida un dataset de entrada y retorna qué campos serían filtrados."""
+    cleaned, warnings_list = filter_impossible_data(data.dict())
+    n_filtered = sum(1 for v in cleaned.values() if v is None)
+    return {
+        "valid"          : len(warnings_list) == 0,
+        "n_fields_total" : len(data.dict()),
+        "n_filtered"     : n_filtered,
+        "warnings"       : warnings_list,
+        "cleaned_data"   : cleaned,
+    }
+
+@app.get("/db-stats")
+async def database_stats():
+    """Estadísticas de la base de datos histórica de Caballito Norte."""
+    import aiosqlite
+    db_path = os.path.join(DATA_DIR, "core_ia_massive.db")
+    try:
+        async with aiosqlite.connect(db_path) as db:
+            async with db.execute("SELECT COUNT(*) FROM flood_telemetry") as c:
+                total = (await c.fetchone())[0]
+            async with db.execute("SELECT MIN(timestamp), MAX(timestamp) FROM flood_telemetry") as c:
+                mn, mx = await c.fetchone()
+            async with db.execute("SELECT AVG(lluvia_mm), AVG(hydro_risk), MAX(lluvia_mm) FROM flood_telemetry") as c:
+                avg_r, avg_hr, max_r = await c.fetchone()
+            async with db.execute("SELECT COUNT(*) FROM flood_telemetry WHERE hydro_risk > 0.50") as c:
+                high_risk = (await c.fetchone())[0]
+            async with db.execute("SELECT COUNT(*) FROM prediction_results") as c:
+                n_pred = (await c.fetchone())[0]
+        ref_stats = await _rpl.get_dynamic_thresholds() if _RPL_OK else {}
+        return {
+            "location"         : LOCATION_NAME,
+            "total_records"    : total,
+            "date_range"       : {"from": mn, "to": mx},
+            "avg_rain_mm"      : round(avg_r or 0, 3),
+            "avg_hydro_risk"   : round(avg_hr or 0, 4),
+            "max_rain_mm"      : round(max_r or 0, 2),
+            "high_risk_events" : high_risk,
+            "high_risk_pct"    : round(high_risk / max(total,1) * 100, 2),
+            "total_predictions": n_pred,
+            "dynamic_thresholds": ref_stats,
+        }
+    except Exception as e:
+        return {"error": str(e), "location": LOCATION_NAME}
+
+@app.get("/system-info")
+async def system_info():
+    """Información completa del sistema SPATI — Caballito Norte."""
+    import psutil
+    mem = psutil.virtual_memory()
+    disk = psutil.disk_usage(DATA_DIR)
+    return {
+        "version"          : "11.0.0",
+        "codename"         : "Caballito Norte",
+        "location"         : {
+            "name"         : LOCATION_NAME,
+            "lat"          : LATITUDE,
+            "lon"          : LONGITUDE,
+            "elevation_m"  : SENSOR_ELEV_M,
+            "basin"        : "Cuenca Maldonado / Vega",
+            "sensor_type"  : "Estación meteorológica en azotea de edificio",
+        },
+        "ai_core"          : {
+            "trained"      : _brain_trained,
+            "models"       : ["RandomForest","XGBoost","LightGBM","CatBoost","SVR",
+                              "Transformer","BiLSTM","TCN","TF-CNN-LSTM","Autoencoder"],
+            "monte_carlo_runs": 1000,
+            "auto_train"   : _auto_train_enabled,
+            "rain_mode"    : _rain_mode,
+            "device"       : str(DEVICE),
+        },
+        "hardware"         : {
+            "cpus"         : psutil.cpu_count(logical=True),
+            "physical_cpus": psutil.cpu_count(logical=False),
+            "ram_total_gb" : round(mem.total / 1e9, 1),
+            "ram_used_pct" : mem.percent,
+            "cuda"         : torch.cuda.is_available(),
+            "torch_version": torch.__version__,
+        },
+        "storage"          : {
+            "data_dir"     : DATA_DIR,
+            "used_gb"      : round(disk.used / 1e9, 3),
+            "free_gb"      : round(disk.free / 1e9, 1),
+        },
+        "redis"            : {"url": REDIS_URL.split("@")[-1]},  # ocultar credenciales
+        "public_api"       : {"enabled": _PUBLIC_API_OK, "prefix": "/api/v1"},
+        "features"         : [
+            "Filtro de datos físicamente imposibles",
+            "Modo lluvia: predicción prioritaria en tiempo real",
+            "Auto-entrenamiento continuo con escenarios hipotéticos",
+            "Gestión térmica CPU/GPU (throttle + descanso automático)",
+            "Base de datos masiva: 14 000+ escenarios Caballito Norte",
+            "Precarga Redis: buffer circular, estadísticas, umbrales dinámicos",
+            "API pública con 3 tiers (free/pro/enterprise) + JWT + rate limiting",
+        ],
+    }
+
+@app.get("/redis-cache-status")
+async def redis_cache_status():
+    """Estado del caché Redis: qué claves están cargadas y sus TTLs."""
+    if not redis_client:
+        return {"error": "Redis no disponible"}
+    keys_to_check = [
+        "ref_stats", "risk_percentiles_hist", "recent_telemetry_buffer",
+        "dynamic_thresholds", "cn_by_month", "current_flood_risk",
+        "estado_alerta", "rain_mode", "ai_status", "location",
+        "latest_macro_weather", "latest_soil_metrics"
+    ]
+    result = {}
+    for key in keys_to_check:
+        try:
+            ttl = await redis_client.ttl(key)
+            exists = await redis_client.exists(key)
+            result[key] = {"exists": bool(exists), "ttl_s": ttl}
+        except Exception:
+            result[key] = {"exists": False, "ttl_s": -2}
+    return {"ok": True, "keys": result, "redis_url": REDIS_URL.split("@")[-1]}
+
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000, workers=4, limit_concurrency=1000)
+    n_workers = min(os.cpu_count() or 1, 4)
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=8000,
+        workers=n_workers,
+        limit_concurrency=2000,
+        timeout_keep_alive=30,
+        access_log=True,
+    )
